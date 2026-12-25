@@ -1,0 +1,236 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-display: 'Bricolage Grotesque', 'Noto Sans Khmer', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', 'Noto Sans Khmer', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  --color-paper: var(--rc-paper);
+  --color-surface: var(--rc-surface);
+  --color-surface-subtle: var(--rc-surface-subtle);
+  --color-line: var(--rc-border);
+  --color-line-strong: var(--rc-border-strong);
+
+  --color-ink: var(--rc-ink);
+  --color-ink-muted: var(--rc-ink-muted);
+
+  --color-violet: var(--rc-violet);
+  --color-violet-hover: var(--rc-violet-hover);
+  --color-violet-soft: var(--rc-violet-soft);
+  --color-violet-ink: var(--rc-violet-ink);
+
+  --color-lime: var(--rc-lime);
+  --color-lime-border: var(--rc-lime-border);
+  --color-lime-ink: var(--rc-lime-ink);
+
+  --color-present: var(--rc-present);
+  --color-present-hover: var(--rc-present-hover);
+  --color-present-soft: var(--rc-present-soft);
+  --color-present-ink: var(--rc-present-ink);
+
+  --color-late: var(--rc-late);
+  --color-late-hover: var(--rc-late-hover);
+  --color-late-soft: var(--rc-late-soft);
+  --color-late-ink: var(--rc-late-ink);
+
+  --color-absent: var(--rc-absent);
+  --color-absent-hover: var(--rc-absent-hover);
+  --color-absent-soft: var(--rc-absent-soft);
+  --color-absent-ink: var(--rc-absent-ink);
+
+  --color-leave: var(--rc-leave);
+  --color-leave-hover: var(--rc-leave-hover);
+  --color-leave-soft: var(--rc-leave-soft);
+  --color-leave-ink: var(--rc-leave-ink);
+
+  --color-unmarked: var(--rc-unmarked);
+  --color-bar-bg: var(--rc-bar-bg);
+  --color-bar-ink: var(--rc-bar-ink);
+  --color-bar-muted: var(--rc-bar-muted);
+}
+
+:root {
+  /* Core surfaces & text */
+  --rc-paper: #F7F8FC;
+  --rc-surface: #FFFFFF;
+  --rc-surface-subtle: #EEF0F8;
+  --rc-border: #DCDFEB;
+  --rc-border-strong: #C2C8DC;
+
+  --rc-ink: #17153B;
+  --rc-ink-muted: #504F73;
+
+  /* Primary actions */
+  --rc-violet: #5B3DF5;
+  --rc-violet-hover: #492CDF;
+  --rc-violet-soft: #EFEBFD;
+  --rc-violet-ink: #4324D8;
+
+  /* Live class highlight ONLY (always paired with ink text) */
+  --rc-lime: #C8F55A;
+  --rc-lime-border: #A0D42B;
+  --rc-lime-ink: #17153B;
+
+  /* Semantic attendance statuses (WCAG AA pairs) */
+  --rc-present: #0E8A63;
+  --rc-present-hover: #0B7050;
+  --rc-present-soft: #E5F6F0;
+  --rc-present-ink: #0A6648;
+
+  --rc-late: #B86E00;
+  --rc-late-hover: #965900;
+  --rc-late-soft: #FFF4E2;
+  --rc-late-ink: #824C00;
+
+  --rc-absent: #D93A4A;
+  --rc-absent-hover: #BC2A39;
+  --rc-absent-soft: #FDECEE;
+  --rc-absent-ink: #A82432;
+
+  --rc-leave: #2D68E6;
+  --rc-leave-hover: #2154C4;
+  --rc-leave-soft: #EAF1FF;
+  --rc-leave-ink: #1C4BB3;
+
+  --rc-unmarked: #D5DAE8;
+
+  /* High-contrast utility bars (sticky submit bar / demo bar) */
+  --rc-bar-bg: #17153B;
+  --rc-bar-ink: #F7F8FC;
+  --rc-bar-muted: #C2C5E2;
+
+  /* QR canvas tokens */
+  --rc-qr-dark: #17153B;
+  --rc-qr-light: #FFFFFF;
+}
+
+.dark {
+  --rc-paper: #0F0E24;
+  --rc-surface: #171534;
+  --rc-surface-subtle: #211E47;
+  --rc-border: #2E2B5C;
+  --rc-border-strong: #433E7D;
+
+  --rc-ink: #F4F5FB;
+  --rc-ink-muted: #B2B4D4;
+
+  --rc-violet: #6E54FF;
+  --rc-violet-hover: #5B3DF5;
+  --rc-violet-soft: #262059;
+  --rc-violet-ink: #C9BFFF;
+
+  --rc-lime: #C8F55A;
+  --rc-lime-border: #B3E242;
+  --rc-lime-ink: #17153B;
+
+  --rc-present: #14A879;
+  --rc-present-hover: #108C64;
+  --rc-present-soft: #0F2E28;
+  --rc-present-ink: #72ECC4;
+
+  --rc-late: #E09112;
+  --rc-late-hover: #C27B0A;
+  --rc-late-soft: #31230F;
+  --rc-late-ink: #FBD07C;
+
+  --rc-absent: #E85564;
+  --rc-absent-hover: #D43E4E;
+  --rc-absent-soft: #381822;
+  --rc-absent-ink: #FFA8B2;
+
+  --rc-leave: #538BFF;
+  --rc-leave-hover: #3B76F0;
+  --rc-leave-soft: #17274F;
+  --rc-leave-ink: #ADC9FF;
+
+  --rc-unmarked: #373468;
+
+  --rc-bar-bg: #232052;
+  --rc-bar-ink: #F4F5FB;
+  --rc-bar-muted: #B9BBE0;
+
+  --rc-qr-dark: #17153B;
+  --rc-qr-light: #FFFFFF;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Generous line height for Khmer script stacked vowels and subscripts */
+  html[lang="km"] {
+    line-height: 1.78;
+  }
+
+  body {
+    font-size: 1rem;
+    color: var(--rc-ink);
+    background-color: var(--rc-paper);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--rc-violet);
+    outline-offset: 2px;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Action-only micro-animations (marking & check-in confirmation) */
+@keyframes rc-block-pop {
+  0% {
+    transform: scale(0.8);
+  }
+  55% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes rc-confirm-in {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rc-animate-mark {
+    animation: rc-block-pop 190ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .rc-animate-confirm {
+    animation: rc-confirm-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
