@@ -1,29 +1,35 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import {
   AlertCircle,
   Camera,
   CameraOff,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Flashlight,
   Keyboard,
   QrCode,
   RefreshCw,
   ShieldCheck,
+  SwitchCamera,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { submitStudentQrCheckIn } from '../lib/firestoreService';
 import {
+  BentoCard,
   Button,
-  Card,
   EmptyState,
   ErrorBanner,
   Input,
   LoadingSkeleton,
   PaginationBar,
+  RingGauge,
   StatusBadge,
+  triggerHaptic,
 } from '../components/ui/DesignSystem';
 
 const PAGE_SIZE = 10;
@@ -42,7 +48,11 @@ export const StudentCheckInView: React.FC = () => {
   const { t } = useLanguage();
 
   const [tokenInput, setTokenInput] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<CheckInOutcome | null>(null);
   const [page, setPage] = useState(1);
@@ -52,145 +62,197 @@ export const StudentCheckInView: React.FC = () => {
   const streamRef = useRef<MediaStream | null>(null);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
 
-  const stopCamera = () => {
+  // Refs that prevent stale closures & duplicate rapid submissions on consecutive camera frames
+  const scanLockRef = useRef(false);
+  const submitTokenRef = useRef<(rawToken: string) => Promise<void>>(async () => {});
+
+  const stopCamera = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((tr) => tr.stop());
       streamRef.current = null;
     }
     setCameraActive(false);
-  };
+    setTorchSupported(false);
+    setTorchOn(false);
+  }, []);
 
-  useEffect(() => () => stopCamera(), []);
+  useEffect(() => () => stopCamera(), [stopCamera]);
 
-  const submitToken = async (rawToken: string) => {
-    if (!profile || !rawToken.trim()) return;
-    setOutcome(null);
-    setBusy(true);
-    try {
-      let parsed: { sessionId?: unknown; code?: unknown };
+  const submitToken = useCallback(
+    async (rawToken: string) => {
+      if (!profile || !rawToken.trim() || scanLockRef.current) return;
+      scanLockRef.current = true;
+      setOutcome(null);
+      setBusy(true);
       try {
-        parsed = JSON.parse(rawToken.trim()) as { sessionId?: unknown; code?: unknown };
-      } catch {
-        throw new Error('Invalid QR code format. Expected JSON containing sessionId and code.');
-      }
-      if (typeof parsed.sessionId !== 'string' || typeof parsed.code !== 'string') {
-        throw new Error('QR payload must include both sessionId and code.');
-      }
-      const sessionId = parsed.sessionId;
-      const qrCode = parsed.code;
+        let parsed: { sessionId?: unknown; code?: unknown };
+        try {
+          parsed = JSON.parse(rawToken.trim()) as { sessionId?: unknown; code?: unknown };
+        } catch {
+          throw new Error('Invalid QR code format. Expected JSON containing sessionId and code.');
+        }
+        if (typeof parsed.sessionId !== 'string' || typeof parsed.code !== 'string') {
+          throw new Error('QR payload must include both sessionId and code.');
+        }
+        const sessionId = parsed.sessionId;
+        const qrCode = parsed.code;
 
-      if (isDemoMode) {
-        const session = data.sessions.find((s) => s.id === sessionId);
-        if (!session || session.status !== 'open') {
-          throw new Error('Session is not currently open for QR check-in.');
+        if (isDemoMode) {
+          const session = data.sessions.find((s) => s.id === sessionId);
+          if (!session || session.status !== 'open') {
+            throw new Error('Session is not currently open for QR check-in.');
+          }
+          const recId = `${session.id}__${profile.email.toLowerCase()}`;
+          if (data.records.some((r) => r.id === recId)) {
+            throw new Error('You have already checked in to this session.');
+          }
+          const openedAtMs = session.openedAtMs ?? Date.now();
+          const status =
+            Date.now() > openedAtMs + session.lateThresholdMinutes * 60_000 ? 'late' : 'present';
+          mutateDemo((prev) => ({
+            ...prev,
+            records: [
+              {
+                id: recId,
+                sessionId: session.id,
+                classId: session.classId,
+                className: session.className,
+                subjectId: session.subjectId,
+                subjectName: session.subjectName,
+                departmentId: session.departmentId,
+                date: session.date,
+                lecturerUid: session.lecturerUid,
+                substituteUid: session.substituteUid,
+                monitorUid: session.monitorUid,
+                studentUid: profile.uid,
+                studentEmail: profile.email.toLowerCase(),
+                studentName: profile.name,
+                studentCode: profile.studentCode ?? '',
+                status,
+                method: 'qr',
+                checkedInAt: serverTime.iso,
+                markedByUid: profile.uid,
+                qrCode,
+                version: 1,
+                updatedAt: serverTime.iso,
+              },
+              ...prev.records,
+            ],
+          }));
+          triggerHaptic(20);
+          setOutcome(
+            status === 'late'
+              ? { kind: 'late', className: session.className }
+              : { kind: 'success', className: session.className }
+          );
+          setTokenInput('');
+          stopCamera();
+          return;
         }
-        const recId = `${session.id}__${profile.email.toLowerCase()}`;
-        if (data.records.some((r) => r.id === recId)) {
-          throw new Error('You have already checked in to this session.');
-        }
-        const openedAtMs = session.openedAtMs ?? Date.now();
-        const status =
-          Date.now() > openedAtMs + session.lateThresholdMinutes * 60_000 ? 'late' : 'present';
-        mutateDemo((prev) => ({
-          ...prev,
-          records: [
-            {
-              id: recId,
-              sessionId: session.id,
-              classId: session.classId,
-              className: session.className,
-              subjectId: session.subjectId,
-              subjectName: session.subjectName,
-              departmentId: session.departmentId,
-              date: session.date,
-              lecturerUid: session.lecturerUid,
-              substituteUid: session.substituteUid,
-              monitorUid: session.monitorUid,
-              studentUid: profile.uid,
-              studentEmail: profile.email.toLowerCase(),
-              studentName: profile.name,
-              studentCode: profile.studentCode ?? '',
-              status,
-              method: 'qr',
-              checkedInAt: serverTime.iso,
-              markedByUid: profile.uid,
-              qrCode,
-              version: 1,
-              updatedAt: serverTime.iso,
-            },
-            ...prev.records,
-          ],
-        }));
+
+        const result = await submitStudentQrCheckIn(profile, sessionId, qrCode);
+        await refresh();
+        triggerHaptic(20);
         setOutcome(
-          status === 'late'
-            ? { kind: 'late', className: session.className }
-            : { kind: 'success', className: session.className }
+          result.status === 'late'
+            ? { kind: 'late', className: result.session.className }
+            : { kind: 'success', className: result.session.className }
         );
         setTokenInput('');
         stopCamera();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to complete QR check-in.';
+        if (/already checked in/i.test(msg)) {
+          setOutcome({ kind: 'already' });
+        } else if (
+          /expired|rotate|mismatch|permission-denied|insufficient permissions|not currently open|invalid qr|invalid/i.test(
+            msg
+          )
+        ) {
+          setOutcome({ kind: 'expired', detail: msg });
+        } else {
+          setOutcome({ kind: 'error', detail: msg });
+        }
+      } finally {
+        setBusy(false);
+        scanLockRef.current = false;
+      }
+    },
+    [data.records, data.sessions, isDemoMode, mutateDemo, profile, refresh, serverTime.iso, stopCamera]
+  );
+
+  useEffect(() => {
+    submitTokenRef.current = submitToken;
+  }, [submitToken]);
+
+  const startCamera = useCallback(
+    async (modeOverride?: 'environment' | 'user') => {
+      const targetMode = modeOverride ?? facingMode;
+      setOutcome(null);
+      stopCamera();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setOutcome({ kind: 'camera_blocked' });
+        setManualOpen(true);
         return;
       }
-
-      // Firestore rules enforce session open status, enrolment, private/qr code match & expiry,
-      // exact record ID/UID/email, serverTimestamp(), exact field whitelist, and present/late calculation.
-      const result = await submitStudentQrCheckIn(profile, sessionId, qrCode);
-
-      await refresh();
-      setOutcome(
-        result.status === 'late'
-          ? { kind: 'late', className: result.session.className }
-          : { kind: 'success', className: result.session.className }
-      );
-      setTokenInput('');
-      stopCamera();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to complete QR check-in.';
-      if (/already checked in/i.test(msg)) {
-        setOutcome({ kind: 'already' });
-      } else if (
-        /expired|rotate|mismatch|permission-denied|insufficient permissions|not currently open|invalid qr|invalid/i.test(
-          msg
-        )
-      ) {
-        setOutcome({ kind: 'expired', detail: msg });
-      } else {
-        setOutcome({ kind: 'error', detail: msg });
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const startCamera = async () => {
-    setOutcome(null);
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setOutcome({ kind: 'camera_blocked' });
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-      });
-      streamRef.current = stream;
-      setCameraActive(true);
-      window.setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play();
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: targetMode } },
+        });
+        streamRef.current = stream;
+        const [videoTrack] = stream.getVideoTracks();
+        if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
+          const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & { torch?: boolean };
+          setTorchSupported(Boolean(caps.torch));
         }
-      }, 50);
+        setCameraActive(true);
+        window.setTimeout(() => {
+          if (videoRef.current) {
+            videoRef.current.srcObject = stream;
+            void videoRef.current.play();
+          }
+        }, 50);
+      } catch {
+        setOutcome({ kind: 'camera_blocked' });
+        setManualOpen(true);
+      }
+    },
+    [facingMode, stopCamera]
+  );
+
+  const handleToggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    try {
+      const next = !torchOn;
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet & { torch: boolean }],
+      });
+      setTorchOn(next);
     } catch {
-      setOutcome({ kind: 'camera_blocked' });
+      setTorchSupported(false);
     }
   };
 
+  const handleSwitchCamera = () => {
+    const nextMode = facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(nextMode);
+    if (cameraActive) {
+      void startCamera(nextMode);
+    }
+  };
+
+  // Fresh-ref RAF scanner loop with scan-lock guard
   useEffect(() => {
     if (!cameraActive) return;
     let rafId = 0;
+    let cancelled = false;
+
     const scanFrame = () => {
+      if (cancelled) return;
       const video = videoRef.current;
       const canvas = canvasRef.current;
-      if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA && !busy) {
+      if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA && !scanLockRef.current) {
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
         const ctx = canvas.getContext('2d');
@@ -200,16 +262,20 @@ export const StudentCheckInView: React.FC = () => {
           const code = jsQR(imageData.data, imageData.width, imageData.height);
           if (code?.data) {
             stopCamera();
-            void submitToken(code.data);
+            void submitTokenRef.current(code.data);
             return;
           }
         }
       }
       rafId = window.requestAnimationFrame(scanFrame);
     };
+
     rafId = window.requestAnimationFrame(scanFrame);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [busy, cameraActive]);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [cameraActive, stopCamera]);
 
   const stats = useMemo(() => {
     const present = data.records.filter((r) => r.status === 'present').length;
@@ -223,6 +289,7 @@ export const StudentCheckInView: React.FC = () => {
 
   const totalPages = Math.max(1, Math.ceil(data.records.length / PAGE_SIZE));
   const pagedRecords = data.records.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const threshold = data.settings.lowAttendanceThreshold;
 
   if (!profile) return null;
 
@@ -273,10 +340,7 @@ export const StudentCheckInView: React.FC = () => {
 
     if (outcome.kind === 'expired') {
       return (
-        <div
-          role="alert"
-          className="p-4 rounded-[16px] bg-late-soft border border-late/40 space-y-3"
-        >
+        <div role="alert" className="p-4 rounded-[16px] bg-late-soft border border-late/40 space-y-3">
           <div className="flex items-start gap-3">
             <RefreshCw className="w-6 h-6 shrink-0 text-late mt-0.5" aria-hidden="true" />
             <div className="space-y-1">
@@ -296,10 +360,7 @@ export const StudentCheckInView: React.FC = () => {
 
     if (outcome.kind === 'camera_blocked') {
       return (
-        <div
-          role="alert"
-          className="p-4 rounded-[16px] bg-absent-soft border border-absent/35 space-y-3"
-        >
+        <div role="alert" className="p-4 rounded-[16px] bg-absent-soft border border-absent/35 space-y-3">
           <div className="flex items-start gap-3">
             <CameraOff className="w-6 h-6 shrink-0 text-absent mt-0.5" aria-hidden="true" />
             <div className="space-y-1">
@@ -319,7 +380,10 @@ export const StudentCheckInView: React.FC = () => {
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => manualInputRef.current?.focus()}
+              onClick={() => {
+                setManualOpen(true);
+                window.setTimeout(() => manualInputRef.current?.focus(), 60);
+              }}
             >
               <Keyboard className="w-4 h-4" />
               <span>{t.checkin.useManualCode}</span>
@@ -331,10 +395,7 @@ export const StudentCheckInView: React.FC = () => {
 
     if (outcome.kind === 'already') {
       return (
-        <div
-          role="status"
-          className="p-4 rounded-[16px] bg-leave-soft border border-leave/35 space-y-1"
-        >
+        <div role="status" className="p-4 rounded-[16px] bg-leave-soft border border-leave/35 space-y-1">
           <div className="flex items-start gap-3">
             <CheckCircle2 className="w-6 h-6 shrink-0 text-leave mt-0.5" aria-hidden="true" />
             <div className="space-y-1">
@@ -349,10 +410,7 @@ export const StudentCheckInView: React.FC = () => {
     }
 
     return (
-      <div
-        role="alert"
-        className="p-4 rounded-[16px] bg-absent-soft border border-absent/35 space-y-3"
-      >
+      <div role="alert" className="p-4 rounded-[16px] bg-absent-soft border border-absent/35 space-y-3">
         <div className="flex items-start gap-3">
           <AlertCircle className="w-6 h-6 shrink-0 text-absent mt-0.5" aria-hidden="true" />
           <div className="space-y-1">
@@ -360,9 +418,7 @@ export const StudentCheckInView: React.FC = () => {
               {t.checkin.stateErrorTitle}
             </p>
             <p className="text-[14px] text-ink leading-relaxed">{t.checkin.stateErrorNext}</p>
-            {outcome.detail && (
-              <p className="text-[14px] text-ink-muted">{outcome.detail}</p>
-            )}
+            {outcome.detail && <p className="text-[14px] text-ink-muted">{outcome.detail}</p>}
           </div>
         </div>
         <Button size="sm" variant="secondary" onClick={() => void startCamera()}>
@@ -375,14 +431,14 @@ export const StudentCheckInView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="grid lg:grid-cols-12 gap-6">
-        <Card className="lg:col-span-7 p-5 space-y-5">
+      <div className="grid lg:grid-cols-12 gap-5 items-start">
+        <BentoCard variant="hero" className="lg:col-span-7 p-5 sm:p-6 space-y-5">
           <div className="flex items-start gap-3">
-            <div className="w-11 h-11 rounded-[12px] bg-violet-soft text-violet-ink border border-line flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-[14px] bg-violet text-white flex items-center justify-center shrink-0 rc-shadow-card">
               <QrCode className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="font-display text-[20px] font-bold">{t.checkin.title}</h2>
+              <h2 className="font-display text-[21px] font-extrabold text-ink">{t.checkin.title}</h2>
               <p className="text-[15px] text-ink-muted">{t.checkin.subtitle}</p>
             </div>
           </div>
@@ -392,78 +448,155 @@ export const StudentCheckInView: React.FC = () => {
           <div className="space-y-3">
             {cameraActive ? (
               <div className="space-y-3">
-                <div className="relative rounded-[16px] overflow-hidden bg-bar-bg aspect-video border border-line">
+                {/* Modern Viewfinder Frame with Corner Brackets + Scan Line */}
+                <div className="relative rounded-[20px] overflow-hidden bg-bar-bg aspect-video border border-line-strong rc-shadow-float">
                   <video ref={videoRef} className="w-full h-full object-cover" playsInline muted />
                   <canvas ref={canvasRef} className="hidden" />
+
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+                    <div className="relative w-48 h-48 sm:w-56 sm:h-56">
+                      <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-lime rounded-tl-[12px]" />
+                      <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-lime rounded-tr-[12px]" />
+                      <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-lime rounded-bl-[12px]" />
+                      <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-lime rounded-br-[12px]" />
+                      <div className="absolute inset-x-2 inset-y-2 overflow-hidden">
+                        <div className="w-full h-0.5 bg-lime shadow-[0_0_10px_#C8F55A] rc-scan-line" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="absolute bottom-3 inset-x-3 flex justify-center">
+                    <span className="px-3 py-1 rounded-full rc-glass-bar text-bar-ink text-[12px] font-semibold">
+                      {t.checkin.alignQrHint}
+                    </span>
+                  </div>
                 </div>
-                <Button variant="secondary" onClick={stopCamera} className="w-full">
-                  <CameraOff className="w-4 h-4" />
-                  <span>{t.checkin.stopCamera}</span>
-                </Button>
+
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" onClick={stopCamera} className="flex-1 min-w-[140px]">
+                    <CameraOff className="w-4 h-4" />
+                    <span>{t.checkin.stopCamera}</span>
+                  </Button>
+                  <Button variant="secondary" onClick={handleSwitchCamera}>
+                    <SwitchCamera className="w-4 h-4" />
+                    <span>{t.checkin.switchCamera}</span>
+                  </Button>
+                  {torchSupported && (
+                    <Button
+                      variant={torchOn ? 'lime' : 'secondary'}
+                      onClick={() => void handleToggleTorch()}
+                    >
+                      <Flashlight className="w-4 h-4" />
+                      <span>{t.checkin.toggleTorch}</span>
+                    </Button>
+                  )}
+                </div>
               </div>
             ) : (
-              <Button size="lg" onClick={() => void startCamera()} className="w-full">
+              <Button size="lg" onClick={() => void startCamera()} className="w-full min-h-[56px] text-[16px]">
                 <Camera className="w-5 h-5" />
                 <span>{t.checkin.startCamera}</span>
               </Button>
             )}
           </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submitToken(tokenInput);
-            }}
-            className="pt-4 border-t border-line space-y-3"
-          >
-            <Input
-              ref={manualInputRef}
-              label={t.checkin.manualTokenLabel}
-              placeholder='{"sessionId":"...","code":"..."}'
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-            />
-            <Button type="submit" variant="success" disabled={busy || !tokenInput.trim()} className="w-full">
-              <ShieldCheck className="w-4 h-4" />
-              <span>{t.checkin.submitCheckIn}</span>
-            </Button>
-          </form>
-        </Card>
+          {/* Collapsible Manual JSON Code Fallback */}
+          <div className="pt-3 border-t border-line space-y-3">
+            <button
+              type="button"
+              onClick={() => setManualOpen((v) => !v)}
+              className="min-h-[44px] w-full flex items-center justify-between gap-2 text-[14px] font-semibold text-violet-ink hover:text-violet cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Keyboard className="w-4 h-4" />
+                <span>{manualOpen ? t.checkin.hideManualEntry : t.checkin.showManualEntry}</span>
+              </span>
+              {manualOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </button>
 
-        <Card className="lg:col-span-5 p-5 space-y-4">
-          <h2 className="font-display text-[18px] font-bold">{t.checkin.overallRate}</h2>
-          <div className="p-5 rounded-[16px] bg-violet-soft border border-violet/25">
-            <p className="font-display text-[40px] font-extrabold text-violet-ink tabular-nums leading-none">
-              {stats.rate !== null ? `${stats.rate}%` : '—'}
-            </p>
-            <p className="text-[14px] text-ink-muted mt-2 tabular-nums">
-              {t.checkin.requiredThreshold}: {data.settings.lowAttendanceThreshold}%
-            </p>
+            {manualOpen && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void submitToken(tokenInput);
+                }}
+                className="space-y-3 rc-animate-confirm"
+              >
+                <Input
+                  ref={manualInputRef}
+                  label={t.checkin.manualTokenLabel}
+                  placeholder='{"sessionId":"...","code":"..."}'
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                />
+                <Button type="submit" variant="success" disabled={busy || !tokenInput.trim()} className="w-full">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{t.checkin.submitCheckIn}</span>
+                </Button>
+              </form>
+            )}
           </div>
+        </BentoCard>
+
+        {/* Overall Attendance Ring Card */}
+        <BentoCard className="lg:col-span-5 p-5 sm:p-6 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-display text-[19px] font-bold text-ink">{t.checkin.overallRate}</h2>
+              <p className="text-[13px] text-ink-muted tabular-nums">
+                {t.checkin.requiredThreshold}: {threshold}%
+              </p>
+            </div>
+            {stats.rate !== null && (
+              <StatusBadge
+                status={stats.rate >= threshold ? 'present' : 'absent'}
+                label={stats.rate >= threshold ? t.dashboard.onTrackBadge : t.dashboard.belowThresholdBadge}
+              />
+            )}
+          </div>
+
+          <div className="flex justify-center py-2">
+            <RingGauge
+              value={stats.rate}
+              size={136}
+              strokeWidth={12}
+              tone={stats.rate === null ? 'violet' : stats.rate < threshold ? 'absent' : 'present'}
+              sublabel={`${stats.present + stats.late}/${stats.countable}`}
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-3 text-[15px]">
-            <div className="p-3.5 rounded-[12px] border border-line bg-surface">
-              <span className="block text-[14px] text-ink-muted">{t.status.present}</span>
-              <span className="font-display text-[24px] font-bold text-present-ink tabular-nums">{stats.present}</span>
+            <div className="p-3.5 rounded-[14px] border border-present/25 bg-present-soft/60">
+              <span className="block text-[13px] font-semibold text-present-ink">{t.status.present}</span>
+              <span className="font-display text-[24px] font-extrabold text-present-ink tabular-nums">
+                {stats.present}
+              </span>
             </div>
-            <div className="p-3.5 rounded-[12px] border border-line bg-surface">
-              <span className="block text-[14px] text-ink-muted">{t.status.late}</span>
-              <span className="font-display text-[24px] font-bold text-late-ink tabular-nums">{stats.late}</span>
+            <div className="p-3.5 rounded-[14px] border border-late/25 bg-late-soft/60">
+              <span className="block text-[13px] font-semibold text-late-ink">{t.status.late}</span>
+              <span className="font-display text-[24px] font-extrabold text-late-ink tabular-nums">
+                {stats.late}
+              </span>
             </div>
-            <div className="p-3.5 rounded-[12px] border border-line bg-surface">
-              <span className="block text-[14px] text-ink-muted">{t.status.absent}</span>
-              <span className="font-display text-[24px] font-bold text-absent-ink tabular-nums">{stats.absent}</span>
+            <div className="p-3.5 rounded-[14px] border border-absent/25 bg-absent-soft/60">
+              <span className="block text-[13px] font-semibold text-absent-ink">{t.status.absent}</span>
+              <span className="font-display text-[24px] font-extrabold text-absent-ink tabular-nums">
+                {stats.absent}
+              </span>
             </div>
-            <div className="p-3.5 rounded-[12px] border border-line bg-surface">
-              <span className="block text-[14px] text-ink-muted">{t.status.leave}</span>
-              <span className="font-display text-[24px] font-bold text-leave-ink tabular-nums">{stats.leave}</span>
+            <div className="p-3.5 rounded-[14px] border border-leave/25 bg-leave-soft/60">
+              <span className="block text-[13px] font-semibold text-leave-ink">{t.status.leave}</span>
+              <span className="font-display text-[24px] font-extrabold text-leave-ink tabular-nums">
+                {stats.leave}
+              </span>
             </div>
           </div>
-        </Card>
+        </BentoCard>
       </div>
 
       {/* Attendance History */}
-      <Card className="p-5 space-y-4">
-        <h2 className="font-display text-[18px] font-bold">{t.checkin.myHistory}</h2>
+      <BentoCard className="p-5 space-y-4">
+        <h2 className="font-display text-[19px] font-bold text-ink">{t.checkin.myHistory}</h2>
         {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
         {loading ? (
           <LoadingSkeleton rows={4} />
@@ -479,13 +612,13 @@ export const StudentCheckInView: React.FC = () => {
               {pagedRecords.map((rec) => (
                 <div
                   key={rec.id}
-                  className="p-4 rounded-[12px] border border-line bg-surface flex flex-wrap items-center justify-between gap-3"
+                  className="p-4 rounded-[14px] border border-line bg-surface-subtle/60 flex flex-wrap items-center justify-between gap-3"
                 >
                   <div>
                     <p className="font-bold text-[16px] text-ink">
                       {rec.className} — {rec.subjectName}
                     </p>
-                    <p className="text-[14px] text-ink-muted tabular-nums">
+                    <p className="text-[13px] text-ink-muted tabular-nums">
                       {rec.date} · {rec.method.toUpperCase()}
                     </p>
                   </div>
@@ -493,10 +626,15 @@ export const StudentCheckInView: React.FC = () => {
                 </div>
               ))}
             </div>
-            <PaginationBar page={page} totalPages={totalPages} totalItems={data.records.length} onPageChange={setPage} />
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              totalItems={data.records.length}
+              onPageChange={setPage}
+            />
           </>
         )}
-      </Card>
+      </BentoCard>
     </div>
   );
 };

@@ -1,19 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { BarChart3, Download, Search } from 'lucide-react';
+import { BarChart3, CheckCircle2, Clock, Download, FileText, RotateCcw, Search, XCircle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { downloadSafeCsv } from '../lib/api';
 import {
+  BentoCard,
   Button,
-  Card,
   EmptyState,
   ErrorBanner,
   Input,
   LoadingSkeleton,
   PaginationBar,
+  RingGauge,
   Select,
   StatusBadge,
+  useToast,
 } from '../components/ui/DesignSystem';
 
 const PAGE_SIZE = 15;
@@ -22,6 +24,7 @@ export const ReportsView: React.FC = () => {
   const { profile, isDemoMode } = useAuth();
   const { data, loading, error, refresh, serverTime } = useData();
   const { t } = useLanguage();
+  const { pushToast } = useToast();
 
   const [classId, setClassId] = useState('all');
   const [studentQuery, setStudentQuery] = useState('');
@@ -30,6 +33,16 @@ export const ReportsView: React.FC = () => {
   const [page, setPage] = useState(1);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+
+  const hasFilters = classId !== 'all' || studentQuery.trim() !== '' || fromDate !== '' || toDate !== '';
+
+  const resetFilters = () => {
+    setClassId('all');
+    setStudentQuery('');
+    setFromDate('');
+    setToDate('');
+    setPage(1);
+  };
 
   const filtered = useMemo(() => {
     const q = studentQuery.trim().toLowerCase();
@@ -49,22 +62,31 @@ export const ReportsView: React.FC = () => {
     });
   }, [classId, data.records, fromDate, studentQuery, toDate]);
 
+  // Exclude approved leave from attendance rate denominator so excused leave is never penalized
   const summary = useMemo(() => {
-    const total = filtered.length;
     const present = filtered.filter((r) => r.status === 'present').length;
     const late = filtered.filter((r) => r.status === 'late').length;
     const absent = filtered.filter((r) => r.status === 'absent').length;
     const leave = filtered.filter((r) => r.status === 'leave').length;
-    const rate = total === 0 ? 0 : Math.round(((present + late) / total) * 100);
-    return { total, present, late, absent, leave, rate };
+    const countable = present + late + absent;
+    const rate = countable === 0 ? null : Math.round(((present + late) / countable) * 100);
+    return { total: filtered.length, countable, present, late, absent, leave, rate };
   }, [filtered]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   if (!profile || !['admin', 'hod', 'lecturer'].includes(profile.role)) {
-    return <ErrorBanner message="Reports are available only to permitted staff (Admin, HoD, and Lecturer)." />;
+    return <ErrorBanner message={t.reports.restrictedError} />;
   }
+
+  const threshold = data.settings.lowAttendanceThreshold;
+  const ringTone =
+    summary.rate === null
+      ? 'violet'
+      : summary.rate < threshold
+        ? 'absent'
+        : 'present';
 
   const handleExportCsv = async () => {
     setExportError(null);
@@ -86,8 +108,12 @@ export const ReportsView: React.FC = () => {
         })),
         isDemoMode,
       });
+      pushToast({
+        message: t.reports.exportSuccess.replace('{count}', String(filtered.length)),
+        tone: 'success',
+      });
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Unable to export CSV.');
+      setExportError(err instanceof Error ? err.message : t.common.somethingWentWrong);
     } finally {
       setExporting(false);
     }
@@ -95,30 +121,38 @@ export const ReportsView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <Card className="p-4 sm:p-5 space-y-4">
+      <BentoCard variant="hero" className="p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-[20px] font-bold">Attendance Reports</h2>
-            <p className="text-[14px] text-ink-muted">
-              Scoped strictly to your role. CSV exports automatically neutralize formula-injection characters.
-            </p>
+            <h2 className="font-display text-[20px] font-extrabold">{t.reports.title}</h2>
+            <p className="text-[14px] text-ink-muted">{t.reports.subtitle}</p>
           </div>
-          <Button onClick={() => void handleExportCsv()} disabled={exporting || filtered.length === 0}>
-            <Download className="w-4 h-4" />
-            <span>{t.common.exportCsv} ({filtered.length})</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasFilters && (
+              <Button variant="secondary" size="sm" onClick={resetFilters}>
+                <RotateCcw className="w-4 h-4" />
+                <span>{t.common.clearFilters}</span>
+              </Button>
+            )}
+            <Button onClick={() => void handleExportCsv()} disabled={exporting || filtered.length === 0}>
+              <Download className="w-4 h-4" />
+              <span className="tabular-nums">
+                {t.common.exportCsv} ({filtered.length})
+              </span>
+            </Button>
+          </div>
         </div>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <Select
-            label="Class"
+            label={t.attendance.classLabel}
             value={classId}
             onChange={(e) => {
               setClassId(e.target.value);
               setPage(1);
             }}
           >
-            <option value="all">All Permitted Classes</option>
+            <option value="all">{t.reports.allClasses}</option>
             {data.classes.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.code} — {c.name}
@@ -128,7 +162,7 @@ export const ReportsView: React.FC = () => {
 
           <div className="space-y-1.5">
             <label htmlFor="report-student-search" className="block text-[14px] font-semibold text-ink">
-              Student
+              {t.reports.studentLabel}
             </label>
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" />
@@ -140,14 +174,14 @@ export const ReportsView: React.FC = () => {
                   setStudentQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Name, email, or ID..."
+                placeholder={t.reports.studentPlaceholder}
                 className="w-full min-h-[44px] pl-10 pr-3 rounded-[12px] border border-line-strong bg-surface text-ink text-[15px] placeholder:text-ink-muted/70"
               />
             </div>
           </div>
 
           <Input
-            label="From Date"
+            label={t.leave.fromDate}
             type="date"
             value={fromDate}
             onChange={(e) => {
@@ -156,7 +190,7 @@ export const ReportsView: React.FC = () => {
             }}
           />
           <Input
-            label="To Date"
+            label={t.leave.toDate}
             type="date"
             value={toDate}
             onChange={(e) => {
@@ -165,29 +199,66 @@ export const ReportsView: React.FC = () => {
             }}
           />
         </div>
-      </Card>
+      </BentoCard>
 
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <Card className="p-4">
-          <span className="text-[14px] font-medium text-ink-muted">Attendance Rate</span>
-          <p className="font-display text-[28px] font-extrabold text-violet-ink tabular-nums mt-0.5">{summary.rate}%</p>
-        </Card>
-        <Card className="p-4">
-          <span className="text-[14px] font-medium text-ink-muted">{t.status.present}</span>
-          <p className="font-display text-[28px] font-extrabold text-present-ink tabular-nums mt-0.5">{summary.present}</p>
-        </Card>
-        <Card className="p-4">
-          <span className="text-[14px] font-medium text-ink-muted">{t.status.late}</span>
-          <p className="font-display text-[28px] font-extrabold text-late-ink tabular-nums mt-0.5">{summary.late}</p>
-        </Card>
-        <Card className="p-4">
-          <span className="text-[14px] font-medium text-ink-muted">{t.status.absent}</span>
-          <p className="font-display text-[28px] font-extrabold text-absent-ink tabular-nums mt-0.5">{summary.absent}</p>
-        </Card>
-        <Card className="p-4">
-          <span className="text-[14px] font-medium text-ink-muted">{t.status.leave}</span>
-          <p className="font-display text-[28px] font-extrabold text-leave-ink tabular-nums mt-0.5">{summary.leave}</p>
-        </Card>
+      {/* Bento KPI Strip */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <BentoCard variant="hero" className="lg:col-span-4 p-4 sm:p-5 flex items-center gap-4">
+          <RingGauge
+            value={summary.rate}
+            size={96}
+            strokeWidth={9}
+            tone={ringTone}
+            displayText={summary.rate !== null ? `${summary.rate}%` : '—'}
+            ariaLabel={`${t.reports.attendanceRate}: ${summary.rate !== null ? `${summary.rate}%` : '—'}`}
+          />
+          <div className="min-w-0">
+            <p className="text-[14px] font-semibold text-ink-muted">{t.reports.attendanceRate}</p>
+            <p className="font-display text-[26px] font-extrabold text-ink tabular-nums leading-tight mt-0.5">
+              {summary.rate !== null ? `${summary.rate}%` : '—'}
+            </p>
+            <p className="text-[13px] text-ink-muted mt-1">{t.reports.excludesLeaveNote}</p>
+          </div>
+        </BentoCard>
+
+        <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <BentoCard className="p-4 flex flex-col justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-present-ink">
+              <CheckCircle2 className="w-4 h-4 text-present shrink-0" aria-hidden="true" />
+              {t.status.present}
+            </span>
+            <p className="font-display text-[30px] font-extrabold text-present-ink tabular-nums mt-2">
+              {summary.present}
+            </p>
+          </BentoCard>
+          <BentoCard className="p-4 flex flex-col justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-late-ink">
+              <Clock className="w-4 h-4 text-late shrink-0" aria-hidden="true" />
+              {t.status.late}
+            </span>
+            <p className="font-display text-[30px] font-extrabold text-late-ink tabular-nums mt-2">
+              {summary.late}
+            </p>
+          </BentoCard>
+          <BentoCard className="p-4 flex flex-col justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-absent-ink">
+              <XCircle className="w-4 h-4 text-absent shrink-0" aria-hidden="true" />
+              {t.status.absent}
+            </span>
+            <p className="font-display text-[30px] font-extrabold text-absent-ink tabular-nums mt-2">
+              {summary.absent}
+            </p>
+          </BentoCard>
+          <BentoCard className="p-4 flex flex-col justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-leave-ink">
+              <FileText className="w-4 h-4 text-leave shrink-0" aria-hidden="true" />
+              {t.status.leave}
+            </span>
+            <p className="font-display text-[30px] font-extrabold text-leave-ink tabular-nums mt-2">
+              {summary.leave}
+            </p>
+          </BentoCard>
+        </div>
       </div>
 
       {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
@@ -198,25 +269,33 @@ export const ReportsView: React.FC = () => {
       ) : paged.length === 0 ? (
         <EmptyState
           icon={<BarChart3 className="w-6 h-6" />}
-          title="No matching attendance records"
-          description="Try widening your date range or clearing the class/student filters."
+          title={t.reports.noMatchingTitle}
+          description={t.reports.noMatchingDesc}
+          action={
+            hasFilters ? (
+              <Button variant="secondary" size="sm" onClick={resetFilters}>
+                <RotateCcw className="w-4 h-4" />
+                <span>{t.common.clearFilters}</span>
+              </Button>
+            ) : undefined
+          }
         />
       ) : (
-        <Card className="p-4 sm:p-5 space-y-4">
+        <BentoCard className="p-4 sm:p-5 space-y-4">
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-[15px]">
               <thead>
                 <tr className="border-b border-line text-[14px] font-semibold text-ink-muted">
-                  <th className="py-3 pr-4">Date</th>
-                  <th className="py-3 pr-4">Student</th>
-                  <th className="py-3 pr-4">Class</th>
-                  <th className="py-3 pr-4">Method</th>
-                  <th className="py-3">Status</th>
+                  <th className="py-3 pr-4">{t.reports.colDate}</th>
+                  <th className="py-3 pr-4">{t.reports.colStudent}</th>
+                  <th className="py-3 pr-4">{t.reports.colClass}</th>
+                  <th className="py-3 pr-4">{t.reports.colMethod}</th>
+                  <th className="py-3">{t.reports.colStatus}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {paged.map((r) => (
-                  <tr key={r.id}>
+                  <tr key={r.id} className="hover:bg-surface-subtle/60 transition-colors">
                     <td className="py-3 pr-4 tabular-nums">{r.date}</td>
                     <td className="py-3 pr-4">
                       <span className="font-semibold text-ink">{r.studentName}</span>
@@ -237,7 +316,7 @@ export const ReportsView: React.FC = () => {
 
           <div className="md:hidden space-y-3">
             {paged.map((r) => (
-              <div key={r.id} className="p-3.5 rounded-[12px] border border-line bg-surface-subtle space-y-1.5">
+              <div key={r.id} className="p-3.5 rounded-[14px] border border-line bg-surface-subtle space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-bold text-[15px] text-ink">{r.studentName}</p>
@@ -253,7 +332,7 @@ export const ReportsView: React.FC = () => {
           </div>
 
           <PaginationBar page={page} totalPages={totalPages} totalItems={filtered.length} onPageChange={setPage} />
-        </Card>
+        </BentoCard>
       )}
     </div>
   );

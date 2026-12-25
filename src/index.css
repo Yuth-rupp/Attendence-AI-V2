@@ -68,7 +68,7 @@
 
   /* Live class highlight ONLY (always paired with ink text) */
   --rc-lime: #C8F55A;
-  --rc-lime-border: #A0D42B;
+  --rc-lime-border: #9ECF28;
   --rc-lime-ink: #17153B;
 
   /* Semantic attendance statuses (WCAG AA pairs) */
@@ -98,6 +98,15 @@
   --rc-bar-bg: #17153B;
   --rc-bar-ink: #F7F8FC;
   --rc-bar-muted: #C2C5E2;
+
+  /* Tactile Neo-Bento depth & glass tokens */
+  --rc-shadow-card: 0 1px 2px rgba(23, 21, 59, 0.04), 0 6px 20px -10px rgba(23, 21, 59, 0.10);
+  --rc-shadow-float: 0 10px 30px -8px rgba(23, 21, 59, 0.18), 0 2px 8px rgba(23, 21, 59, 0.08);
+  --rc-glass-bg: rgba(255, 255, 255, 0.82);
+  --rc-glass-border: rgba(220, 223, 235, 0.9);
+  --rc-glass-bar-bg: rgba(23, 21, 59, 0.90);
+  --rc-glass-bar-border: rgba(255, 255, 255, 0.14);
+  --rc-grid-dot: rgba(91, 61, 245, 0.14);
 
   /* QR canvas tokens */
   --rc-qr-dark: #17153B;
@@ -149,6 +158,15 @@
   --rc-bar-ink: #F4F5FB;
   --rc-bar-muted: #B9BBE0;
 
+  /* Dark mode Neo-Bento depth & glass tokens */
+  --rc-shadow-card: 0 1px 2px rgba(5, 4, 16, 0.35), 0 10px 24px -12px rgba(5, 4, 16, 0.6);
+  --rc-shadow-float: 0 14px 36px -8px rgba(4, 3, 14, 0.72), 0 2px 10px rgba(0, 0, 0, 0.4);
+  --rc-glass-bg: rgba(23, 21, 52, 0.80);
+  --rc-glass-border: rgba(67, 62, 125, 0.75);
+  --rc-glass-bar-bg: rgba(31, 28, 74, 0.90);
+  --rc-glass-bar-border: rgba(255, 255, 255, 0.14);
+  --rc-grid-dot: rgba(110, 84, 255, 0.22);
+
   --rc-qr-dark: #17153B;
   --rc-qr-light: #FFFFFF;
 }
@@ -162,9 +180,15 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
-  /* Generous line height for Khmer script stacked vowels and subscripts */
+  /* Generous line height & natural letter spacing for Khmer script stacked vowels and subscripts */
   html[lang="km"] {
     line-height: 1.78;
+  }
+
+  html[lang="km"] h1,
+  html[lang="km"] h2,
+  html[lang="km"] h3 {
+    letter-spacing: normal;
   }
 
   body {
@@ -177,6 +201,7 @@
   h2,
   h3 {
     font-family: var(--font-display);
+    letter-spacing: -0.025em;
     text-wrap: balance;
   }
 
@@ -190,13 +215,41 @@
   }
 }
 
-/* Action-only micro-animations (marking & check-in confirmation) */
+/* Neo-Bento surface utilities */
+.rc-shadow-card {
+  box-shadow: var(--rc-shadow-card);
+}
+
+.rc-shadow-float {
+  box-shadow: var(--rc-shadow-float);
+}
+
+.rc-glass {
+  background-color: var(--rc-glass-bg);
+  border-color: var(--rc-glass-border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.rc-glass-bar {
+  background-color: var(--rc-glass-bar-bg);
+  border-color: var(--rc-glass-bar-border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.rc-bg-grid {
+  background-image: radial-gradient(circle, var(--rc-grid-dot) 1.25px, transparent 1.25px);
+  background-size: 22px 22px;
+}
+
+/* Action & live status micro-animations (<250ms, honors prefers-reduced-motion) */
 @keyframes rc-block-pop {
   0% {
-    transform: scale(0.8);
+    transform: scale(0.75);
   }
   55% {
-    transform: scale(1.18);
+    transform: scale(1.22);
   }
   100% {
     transform: scale(1);
@@ -206,11 +259,31 @@
 @keyframes rc-confirm-in {
   0% {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px);
   }
   100% {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes rc-live-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.7);
+    opacity: 0.25;
+  }
+}
+
+@keyframes rc-scan-sweep {
+  0%, 100% {
+    transform: translateY(0%);
+  }
+  50% {
+    transform: translateY(calc(100% - 2px));
   }
 }
 
@@ -220,7 +293,20 @@
   }
 
   .rc-animate-confirm {
-    animation: rc-confirm-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: rc-confirm-in 210ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .rc-live-beacon::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    background-color: currentColor;
+    animation: rc-live-pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+
+  .rc-scan-line {
+    animation: rc-scan-sweep 2.4s ease-in-out infinite;
   }
 }
 

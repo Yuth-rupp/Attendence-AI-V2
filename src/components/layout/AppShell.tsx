@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CheckSquare,
   ClipboardList,
+  Clock,
   Download,
   FileCheck2,
   FlaskConical,
@@ -155,23 +156,45 @@ export const AppShell: React.FC<{
     setMenuOpen(false);
   };
 
+  const roleSelectOptions = (
+    <>
+      <option value="admin" className="bg-surface text-ink">
+        {t.roles.admin}
+      </option>
+      <option value="hod" className="bg-surface text-ink">
+        {t.roles.hod}
+      </option>
+      <option value="lecturer" className="bg-surface text-ink">
+        {t.roles.lecturer}
+      </option>
+      <option value="class_monitor" className="bg-surface text-ink">
+        {t.roles.class_monitor}
+      </option>
+      <option value="student" className="bg-surface text-ink">
+        {t.roles.student}
+      </option>
+    </>
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-paper text-ink">
       <OfflineIndicator />
 
-      {/* Slim one-line Demo Mode bar (non-sticky so sticky chrome stays compact on 390px) */}
+      {/* Slim one-line Demo Mode bar */}
       {isDemoMode && (
         <div
           role="region"
           aria-label={t.demoModeBanner}
           title={t.demoModeBanner}
-          className="bg-bar-bg text-bar-ink min-h-[44px] px-3 sm:px-6 flex items-center justify-between gap-2 border-b border-line-strong"
+          className="bg-bar-bg text-bar-ink min-h-[44px] px-3 sm:px-6 flex items-center justify-between gap-2 border-b border-white/10"
         >
-          <div className="flex items-center gap-1.5 min-w-0 text-[14px]">
-            <FlaskConical className="w-4 h-4 text-lime shrink-0" aria-hidden="true" />
-            <span className="font-bold whitespace-nowrap">{t.demoModeShort}</span>
+          <div className="flex items-center gap-2 min-w-0 text-[14px]">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-lime text-lime-ink font-bold text-[12px] shrink-0">
+              <FlaskConical className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              {t.demoModeShort}
+            </span>
             <span className="hidden md:inline text-bar-muted whitespace-nowrap truncate">
-              · {t.demoModeShortDesc}
+              {t.demoModeShortDesc}
             </span>
           </div>
 
@@ -185,28 +208,14 @@ export const AppShell: React.FC<{
                 switchDemoRole(nextRole);
                 handleSelectNav('dashboard');
               }}
-              className="min-h-[44px] max-w-[165px] sm:max-w-[210px] px-2 bg-white/10 hover:bg-white/15 text-bar-ink border-x border-white/15 text-[14px] font-semibold cursor-pointer"
+              className="min-h-[36px] max-w-[165px] sm:max-w-[210px] px-3 rounded-full bg-white/10 hover:bg-white/15 text-bar-ink border border-white/15 text-[13px] font-semibold cursor-pointer"
             >
-              <option value="admin" className="bg-surface text-ink">
-                {t.roles.admin}
-              </option>
-              <option value="hod" className="bg-surface text-ink">
-                {t.roles.hod}
-              </option>
-              <option value="lecturer" className="bg-surface text-ink">
-                {t.roles.lecturer}
-              </option>
-              <option value="class_monitor" className="bg-surface text-ink">
-                {t.roles.class_monitor}
-              </option>
-              <option value="student" className="bg-surface text-ink">
-                {t.roles.student}
-              </option>
+              {roleSelectOptions}
             </select>
             <button
               type="button"
               onClick={exitDemoMode}
-              className="min-h-[44px] px-2.5 sm:px-3 text-bar-ink hover:bg-white/15 rounded-[8px] text-[14px] font-semibold whitespace-nowrap cursor-pointer"
+              className="min-h-[36px] px-3 text-bar-ink hover:bg-white/15 rounded-full text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
             >
               <span className="sm:hidden">{t.exitDemoShort}</span>
               <span className="hidden sm:inline">{t.exitDemo}</span>
@@ -216,15 +225,15 @@ export const AppShell: React.FC<{
       )}
 
       <div className="flex-1 flex min-h-0">
-        {/* Desktop Sidebar */}
+        {/* Desktop Refined Left Rail */}
         <aside className="hidden lg:flex lg:flex-col lg:w-64 shrink-0 bg-surface border-r border-line">
           <div className="p-5 flex items-center gap-3 border-b border-line">
-            <div className="w-10 h-10 rounded-[12px] bg-violet text-white flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-[14px] bg-violet text-white flex items-center justify-center shrink-0 rc-shadow-card">
               <GraduationCap className="w-6 h-6" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="font-display text-[18px] font-extrabold text-ink truncate leading-tight">{t.appName}</p>
-              <p className="text-[14px] text-ink-muted truncate">{t.roles[profile.role]}</p>
+              <p className="font-display text-[19px] font-extrabold text-ink truncate leading-tight">{t.appName}</p>
+              <p className="text-[13px] font-medium text-ink-muted truncate">{t.roles[profile.role]}</p>
             </div>
           </div>
 
@@ -238,8 +247,10 @@ export const AppShell: React.FC<{
                   type="button"
                   onClick={() => handleSelectNav(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`w-full min-h-[44px] flex items-center justify-between px-3.5 py-2.5 rounded-[12px] text-[15px] font-semibold transition-colors cursor-pointer ${
-                    isActive ? 'bg-violet text-white' : 'text-ink hover:bg-surface-subtle'
+                  className={`w-full min-h-[44px] flex items-center justify-between px-3.5 py-2.5 rounded-full text-[15px] font-semibold transition-all duration-150 cursor-pointer active:scale-[0.98] ${
+                    isActive
+                      ? 'bg-violet text-white rc-shadow-card'
+                      : 'text-ink-muted hover:text-ink hover:bg-surface-subtle'
                   }`}
                 >
                   <span className="flex items-center gap-3 min-w-0">
@@ -248,7 +259,7 @@ export const AppShell: React.FC<{
                   </span>
                   {item.id === 'notifications' && unreadCount > 0 && (
                     <span
-                      className={`px-2 py-0.5 rounded-[8px] text-[14px] font-bold tabular-nums ${
+                      className={`px-2 py-0.5 rounded-full text-[12px] font-bold tabular-nums ${
                         isActive ? 'bg-white text-violet' : 'bg-absent text-white'
                       }`}
                     >
@@ -261,9 +272,9 @@ export const AppShell: React.FC<{
           </nav>
 
           <div className="p-4 border-t border-line space-y-3">
-            <div className="px-2">
+            <div className="p-3 rounded-[14px] bg-surface-subtle border border-line">
               <p className="text-[14px] font-bold text-ink truncate">{profile.name}</p>
-              <p className="text-[14px] text-ink-muted truncate">{profile.email}</p>
+              <p className="text-[13px] text-ink-muted truncate">{profile.email}</p>
             </div>
             <Button variant="secondary" size="sm" onClick={() => void signOut()} className="w-full">
               <LogOut className="w-4 h-4" />
@@ -274,15 +285,21 @@ export const AppShell: React.FC<{
 
         {/* Main Content Column */}
         <div className="flex-1 flex flex-col min-w-0">
-          {/* One compact header: page title + short one-line date, notifications, and menu (language, theme, help) */}
-          <header className="sticky top-0 z-30 bg-surface border-b border-line px-3 sm:px-6 min-h-[56px] py-1.5 flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <h1 className="font-display text-[18px] sm:text-[20px] font-extrabold text-ink truncate leading-snug">
-                {activeItem ? t.nav[activeItem.labelKey] : t.appName}
-              </h1>
-              <p className="text-[14px] text-ink-muted leading-snug whitespace-nowrap truncate tabular-nums">
-                {shortDateText}
-              </p>
+          {/* Compact Frosted-Glass Sticky Top Header */}
+          <header className="sticky top-0 z-30 rc-glass border-b px-3 sm:px-6 min-h-[60px] py-2 flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 flex items-center gap-3">
+              <div className="lg:hidden w-9 h-9 rounded-[12px] bg-violet text-white flex items-center justify-center shrink-0">
+                <GraduationCap className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h1 className="font-display text-[18px] sm:text-[21px] font-extrabold text-ink truncate leading-snug">
+                  {activeItem ? t.nav[activeItem.labelKey] : t.appName}
+                </h1>
+                <div className="flex items-center gap-1.5 text-[13px] font-medium text-ink-muted tabular-nums">
+                  <Clock className="w-3.5 h-3.5 text-violet shrink-0 hidden sm:inline" aria-hidden="true" />
+                  <span className="whitespace-nowrap truncate">{shortDateText}</span>
+                </div>
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -291,15 +308,15 @@ export const AppShell: React.FC<{
                 onClick={() => handleSelectNav('notifications')}
                 aria-label={t.nav.notifications}
                 aria-current={activeTab === 'notifications' ? 'page' : undefined}
-                className={`relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[12px] border transition-colors cursor-pointer ${
+                className={`relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full border transition-all duration-150 cursor-pointer active:scale-[0.97] ${
                   activeTab === 'notifications'
                     ? 'bg-violet text-white border-violet'
-                    : 'bg-surface text-ink border-line-strong hover:bg-surface-subtle'
+                    : 'bg-surface/90 text-ink border-line-strong hover:bg-surface-subtle'
                 }`}
               >
                 <Bell className="w-5 h-5" aria-hidden="true" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-[8px] bg-absent text-white text-[14px] font-bold flex items-center justify-center leading-none tabular-nums">
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[20px] h-5 px-1 rounded-full bg-absent text-white text-[12px] font-bold flex items-center justify-center leading-none tabular-nums">
                     {unreadCount}
                   </span>
                 )}
@@ -312,10 +329,10 @@ export const AppShell: React.FC<{
                   aria-label={t.common.menu}
                   aria-expanded={menuOpen}
                   aria-haspopup="menu"
-                  className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[12px] border transition-colors cursor-pointer ${
+                  className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full border transition-all duration-150 cursor-pointer active:scale-[0.97] ${
                     menuOpen
                       ? 'bg-violet-soft text-violet-ink border-violet'
-                      : 'bg-surface text-ink border-line-strong hover:bg-surface-subtle'
+                      : 'bg-surface/90 text-ink border-line-strong hover:bg-surface-subtle'
                   }`}
                 >
                   {menuOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
@@ -325,7 +342,7 @@ export const AppShell: React.FC<{
                   <div
                     role="menu"
                     aria-label={t.common.menu}
-                    className="absolute right-0 mt-2 w-64 bg-surface border border-line-strong rounded-[16px] p-1.5 z-40 space-y-1"
+                    className="absolute right-0 mt-2 w-64 bg-surface border border-line-strong rounded-[18px] rc-shadow-float p-1.5 z-40 space-y-1 rc-animate-confirm"
                   >
                     <button
                       type="button"
@@ -413,16 +430,16 @@ export const AppShell: React.FC<{
             </div>
           </header>
 
-          <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+          <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-28 lg:pb-8 max-w-7xl w-full mx-auto">
             {children}
           </main>
         </div>
       </div>
 
-      {/* Mobile Bottom Navigation: 4 primary items + "More" (labels never cut off in EN or KM) */}
+      {/* Floating Frosted-Glass Mobile Bottom Dock: 4 primary items + "More" */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-line px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] grid grid-cols-5 items-stretch"
+        className="lg:hidden fixed bottom-2.5 inset-x-2.5 z-30 rc-glass border rounded-[20px] rc-shadow-float px-1.5 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-5 items-stretch gap-0.5"
       >
         {primaryMobileNav.map((item) => {
           const Icon = item.icon;
@@ -433,18 +450,14 @@ export const AppShell: React.FC<{
               type="button"
               onClick={() => handleSelectNav(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative min-h-[54px] flex flex-col items-center justify-center gap-0.5 px-0.5 rounded-[12px] transition-colors cursor-pointer ${
-                isActive ? 'text-violet-ink font-bold' : 'text-ink-muted font-medium hover:text-ink'
+              className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 px-1 rounded-[14px] transition-all duration-150 cursor-pointer active:scale-[0.96] ${
+                isActive
+                  ? 'bg-violet text-white font-bold rc-shadow-card'
+                  : 'text-ink-muted font-medium hover:text-ink hover:bg-surface-subtle/70'
               }`}
             >
-              {isActive && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-0 inset-x-4 h-[2.5px] rounded-full bg-violet"
-                />
-              )}
               <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
-              <span className="text-[14px] leading-[1.25] whitespace-nowrap">
+              <span className="text-[12px] leading-[1.35] whitespace-nowrap">
                 {t.navShort[item.labelKey]}
               </span>
             </button>
@@ -457,25 +470,21 @@ export const AppShell: React.FC<{
           aria-expanded={moreOpen}
           aria-haspopup="dialog"
           aria-label={t.navShort.more}
-          className={`relative min-h-[54px] flex flex-col items-center justify-center gap-0.5 px-0.5 rounded-[12px] transition-colors cursor-pointer ${
-            isOverflowActive || moreOpen ? 'text-violet-ink font-bold' : 'text-ink-muted font-medium hover:text-ink'
+          className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 px-1 rounded-[14px] transition-all duration-150 cursor-pointer active:scale-[0.96] ${
+            isOverflowActive || moreOpen
+              ? 'bg-violet text-white font-bold rc-shadow-card'
+              : 'text-ink-muted font-medium hover:text-ink hover:bg-surface-subtle/70'
           }`}
         >
-          {(isOverflowActive || moreOpen) && (
-            <span
-              aria-hidden="true"
-              className="absolute top-0 inset-x-4 h-[2.5px] rounded-full bg-violet"
-            />
-          )}
           <MoreHorizontal className="w-5 h-5 shrink-0" aria-hidden="true" />
-          <span className="text-[14px] leading-[1.25] whitespace-nowrap">{t.navShort.more}</span>
+          <span className="text-[12px] leading-[1.35] whitespace-nowrap">{t.navShort.more}</span>
         </button>
       </nav>
 
-      {/* Mobile "More" Drawer Sheet — reaches every remaining page for the user's role */}
+      {/* Mobile "More" Bottom Sheet with Drag Handle Pill */}
       {moreOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden bg-ink/50 flex items-end"
+          className="fixed inset-0 z-50 lg:hidden bg-ink/55 backdrop-blur-[2px] flex items-end"
           role="dialog"
           aria-modal="true"
           aria-label={t.common.morePages}
@@ -483,14 +492,15 @@ export const AppShell: React.FC<{
             if (e.target === e.currentTarget) setMoreOpen(false);
           }}
         >
-          <div className="w-full bg-surface border-t border-line rounded-t-[20px] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] max-h-[80vh] overflow-y-auto space-y-3">
+          <div className="w-full bg-surface border-t border-line-strong rounded-t-[24px] rc-shadow-float p-4 pb-[max(1rem,env(safe-area-inset-bottom))] max-h-[80vh] overflow-y-auto space-y-3 rc-animate-confirm">
+            <div className="w-10 h-1.5 rounded-full bg-line-strong mx-auto mb-1" aria-hidden="true" />
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-line">
               <h2 className="font-display text-[18px] font-bold text-ink">{t.common.morePages}</h2>
               <button
                 type="button"
                 onClick={() => setMoreOpen(false)}
                 aria-label={t.common.close}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[12px] text-ink-muted hover:bg-surface-subtle cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-ink-muted hover:bg-surface-subtle cursor-pointer"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -506,7 +516,7 @@ export const AppShell: React.FC<{
                     type="button"
                     onClick={() => handleSelectNav(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-[12px] flex items-center justify-between gap-3 text-[15px] font-semibold transition-colors cursor-pointer ${
+                    className={`w-full min-h-[48px] px-4 py-2.5 rounded-full flex items-center justify-between gap-3 text-[15px] font-semibold transition-colors cursor-pointer ${
                       isActive ? 'bg-violet text-white' : 'text-ink hover:bg-surface-subtle'
                     }`}
                   >
@@ -516,7 +526,7 @@ export const AppShell: React.FC<{
                     </span>
                     {item.id === 'notifications' && unreadCount > 0 && (
                       <span
-                        className={`px-2 py-0.5 rounded-[8px] text-[14px] font-bold tabular-nums ${
+                        className={`px-2 py-0.5 rounded-full text-[13px] font-bold tabular-nums ${
                           isActive ? 'bg-white text-violet' : 'bg-absent text-white'
                         }`}
                       >

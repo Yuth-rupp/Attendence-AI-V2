@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  DoorOpen,
   FileCheck2,
   Play,
   QrCode,
@@ -18,12 +19,13 @@ import { serverTimestamp } from 'firebase/firestore';
 import { createSimpleDoc } from '../lib/firestoreService';
 import type { AttendanceSession, NavTab, TimetableEntry } from '../types/models';
 import {
+  BentoCard,
   Button,
-  Card,
   EmptyState,
   ErrorBanner,
   LoadingSkeleton,
   Modal,
+  RingGauge,
   RollStrip,
   type RollStripEntry,
   StatusBadge,
@@ -68,6 +70,17 @@ export const DashboardView: React.FC<{
     return { present, late, absent, leave, countable, total, rate };
   }, [todayRecords]);
 
+  // Student overall cumulative attendance (excluding approved leave)
+  const studentOverall = useMemo(() => {
+    const present = data.records.filter((r) => r.status === 'present').length;
+    const late = data.records.filter((r) => r.status === 'late').length;
+    const absent = data.records.filter((r) => r.status === 'absent').length;
+    const leave = data.records.filter((r) => r.status === 'leave').length;
+    const countable = present + late + absent;
+    const rate = countable === 0 ? null : Math.round(((present + late) / countable) * 100);
+    return { present, late, absent, leave, countable, rate };
+  }, [data.records]);
+
   // Today's classes from weekly timetable
   const todaySchedule = useMemo(
     () =>
@@ -77,6 +90,13 @@ export const DashboardView: React.FC<{
     [data.timetableEntries, serverTime.dayOfWeek]
   );
 
+  // Next or current class for students
+  const studentNextClass = useMemo(() => {
+    const current = todaySchedule.find((s) => s.startTime <= serverTime.hm && serverTime.hm <= s.endTime);
+    if (current) return current;
+    return todaySchedule.find((s) => s.startTime > serverTime.hm) ?? todaySchedule[0] ?? null;
+  }, [serverTime.hm, todaySchedule]);
+
   // Determine the single primary focus class (current or next) for lecturers/staff
   const focusClass = useMemo<{
     slot: TimetableEntry | null;
@@ -84,7 +104,6 @@ export const DashboardView: React.FC<{
     timingLabel: string;
     isLive: boolean;
   } | null>(() => {
-    // 1. Live session today matching a timetable slot
     for (const slot of todaySchedule) {
       const sess = data.sessions.find(
         (s) => s.classId === slot.classId && s.date === today && s.startTime === slot.startTime
@@ -94,13 +113,11 @@ export const DashboardView: React.FC<{
       }
     }
 
-    // 2. Any ad-hoc live session opened today
     const adHocLive = data.sessions.find((s) => s.date === today && s.status === 'open');
     if (adHocLive) {
       return { slot: null, session: adHocLive, timingLabel: t.dashboard.currentClass, isLive: true };
     }
 
-    // 3. Timetable slot currently in progress
     const currentSlot = todaySchedule.find(
       (slot) => slot.startTime <= serverTime.hm && serverTime.hm <= slot.endTime
     );
@@ -117,7 +134,6 @@ export const DashboardView: React.FC<{
       };
     }
 
-    // 4. Next upcoming timetable slot today
     const nextSlot = todaySchedule.find((slot) => slot.startTime > serverTime.hm);
     if (nextSlot) {
       const sess =
@@ -132,7 +148,6 @@ export const DashboardView: React.FC<{
       };
     }
 
-    // 5. Most recent timetable slot earlier today
     if (todaySchedule.length > 0) {
       const lastSlot = todaySchedule[todaySchedule.length - 1];
       const sess =
@@ -163,13 +178,11 @@ export const DashboardView: React.FC<{
     [focusClass?.slot?.id, todaySchedule]
   );
 
-  // Unsubmitted sessions reminder (draft or open)
   const unsubmittedSessions = useMemo(
     () => data.sessions.filter((s) => s.status === 'draft' || s.status === 'open'),
     [data.sessions]
   );
 
-  // Attendance trend by class (excluding approved leave from denominator)
   const classTrends = useMemo(() => {
     const map = new Map<string, { classId: string; className: string; attended: number; countable: number }>();
     for (const r of data.records) {
@@ -187,7 +200,6 @@ export const DashboardView: React.FC<{
       .sort((a, b) => a.rate - b.rate);
   }, [data.records]);
 
-  // Students below threshold (excluding approved leave from denominator)
   const belowThresholdStudents = useMemo(() => {
     const map = new Map<
       string,
@@ -213,7 +225,6 @@ export const DashboardView: React.FC<{
       .sort((a, b) => a.rate - b.rate);
   }, [data.records, threshold]);
 
-  // Student per-subject rates (excluding approved leave from countable total)
   const studentSubjectRates = useMemo<SubjectRateRow[]>(() => {
     if (profile?.role !== 'student') return [];
     const map = new Map<
@@ -287,7 +298,7 @@ export const DashboardView: React.FC<{
 
     const cls = data.classes.find((c) => c.id === slot.classId);
     if (!cls) {
-      setDashError('Class details not found for this timetable slot.');
+      setDashError(t.attendance.selectClassError);
       return;
     }
 
@@ -344,7 +355,7 @@ export const DashboardView: React.FC<{
       setHolidaySlot(null);
       onNavigate('attendance', newId);
     } catch (err) {
-      setDashError(err instanceof Error ? err.message : 'Unable to start session.');
+      setDashError(err instanceof Error ? err.message : t.common.somethingWentWrong);
     } finally {
       setBusyId(null);
     }
@@ -390,51 +401,6 @@ export const DashboardView: React.FC<{
 
   if (loading) return <LoadingSkeleton rows={5} />;
 
-  const kpiCards = (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-      <Card className="p-4 sm:p-5">
-        <p className="text-[14px] font-semibold text-ink-muted">{t.dashboard.todayAttendance}</p>
-        <p className="font-display text-[32px] font-extrabold text-violet-ink tabular-nums mt-1 leading-tight">
-          {todaySummary.rate !== null ? `${todaySummary.rate}%` : '—'}
-        </p>
-        <p className="text-[14px] text-ink-muted tabular-nums">
-          {todaySummary.total} {t.dashboard.recordsToday}
-        </p>
-      </Card>
-      <Card className="p-4 sm:p-5">
-        <p className="text-[14px] font-semibold text-ink-muted">{t.status.present}</p>
-        <p className="font-display text-[32px] font-extrabold text-present-ink tabular-nums mt-1 leading-tight">
-          {todaySummary.present}
-        </p>
-        <p className="text-[14px] text-ink-muted tabular-nums">
-          {t.status.late}: {todaySummary.late}
-        </p>
-      </Card>
-      <Card className="p-4 sm:p-5">
-        <p className="text-[14px] font-semibold text-ink-muted">{t.status.absent}</p>
-        <p className="font-display text-[32px] font-extrabold text-absent-ink tabular-nums mt-1 leading-tight">
-          {todaySummary.absent}
-        </p>
-        <p className="text-[14px] text-ink-muted tabular-nums">
-          {t.status.leave}: {todaySummary.leave}
-        </p>
-      </Card>
-      <Card className="p-4 sm:p-5">
-        <p className="text-[14px] font-semibold text-ink-muted">
-          {profile.role === 'student' ? t.dashboard.pendingLeave : `< ${threshold}%`}
-        </p>
-        <p className="font-display text-[32px] font-extrabold text-late-ink tabular-nums mt-1 leading-tight">
-          {profile.role === 'student'
-            ? data.leaveRequests.filter((l) => l.status === 'pending').length
-            : belowThresholdStudents.length}
-        </p>
-        <p className="text-[14px] text-ink-muted">
-          {profile.role === 'student' ? t.dashboard.requestsAwaiting : t.dashboard.studentsNeedFollowUp}
-        </p>
-      </Card>
-    </div>
-  );
-
   return (
     <div className="space-y-6">
       {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
@@ -450,43 +416,140 @@ export const DashboardView: React.FC<{
       )}
 
       {profile.role === 'student' ? (
-        /* ==================== STUDENT HOME ==================== */
+        /* ==================== STUDENT BENTO HOME ==================== */
         <>
-          {/* 1. Primary Action: Large Scan to Check In */}
-          <Card className="p-5 sm:p-6 border-violet/35 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1.5">
-                <h2 className="font-display text-[22px] sm:text-[24px] font-extrabold text-ink leading-tight">
+          <div className="grid lg:grid-cols-12 gap-5 items-stretch">
+            {/* Hero Scan Tile */}
+            <BentoCard variant="hero" className="lg:col-span-7 p-6 flex flex-col justify-between gap-5 rc-bg-grid">
+              <div className="space-y-2.5">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-violet-soft border border-violet/25 text-violet-ink text-[13px] font-bold">
+                  <QrCode className="w-4 h-4" aria-hidden="true" />
+                  <span>{t.nav.checkin}</span>
+                </div>
+                <h2 className="font-display text-[26px] sm:text-[30px] font-extrabold text-ink leading-tight">
                   {t.dashboard.scanToCheckIn}
                 </h2>
                 <p className="text-[15px] text-ink-muted max-w-xl leading-relaxed">
                   {t.dashboard.studentScanDesc}
                 </p>
               </div>
-              <Button
-                size="lg"
-                onClick={() => onNavigate('checkin')}
-                className="min-h-[56px] w-full sm:w-auto text-[17px] px-7 shrink-0"
-              >
-                <QrCode className="w-5 h-5" />
-                <span>{t.dashboard.scanToCheckIn}</span>
-              </Button>
-            </div>
 
-            <div className="flex flex-wrap gap-2 pt-3 border-t border-line">
-              <Button variant="secondary" size="sm" onClick={() => onNavigate('leave')}>
-                <FileCheck2 className="w-4 h-4" />
-                <span>{t.leave.newRequest}</span>
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => onNavigate('timetable')}>
-                <Calendar className="w-4 h-4" />
-                <span>{t.nav.timetable}</span>
-              </Button>
-            </div>
-          </Card>
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <Button
+                    size="lg"
+                    onClick={() => onNavigate('checkin')}
+                    className="min-h-[54px] sm:flex-1 text-[16px]"
+                  >
+                    <QrCode className="w-5 h-5" />
+                    <span>{t.dashboard.scanToCheckIn}</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    onClick={() => onNavigate('leave')}
+                    className="min-h-[54px]"
+                  >
+                    <FileCheck2 className="w-4 h-4" />
+                    <span>{t.leave.newRequest}</span>
+                  </Button>
+                </div>
 
-          {/* 2. Attendance Per Subject + Miss Buffer */}
-          <Card className="p-5 sm:p-6 space-y-4">
+                {/* Next upcoming class preview */}
+                <div className="p-3.5 rounded-[14px] bg-surface border border-line flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <CalendarClock className="w-5 h-5 text-violet shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-semibold text-ink-muted">
+                        {t.dashboard.upcomingClassToday}
+                      </p>
+                      {studentNextClass ? (
+                        <p className="text-[14px] font-bold text-ink truncate tabular-nums">
+                          {studentNextClass.className} · {studentNextClass.startTime}–{studentNextClass.endTime} ·{' '}
+                          {t.common.room} {studentNextClass.roomCode}
+                        </p>
+                      ) : (
+                        <p className="text-[14px] font-medium text-ink-muted">{t.dashboard.noUpcomingToday}</p>
+                      )}
+                    </div>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => onNavigate('timetable')}>
+                    <Calendar className="w-4 h-4" />
+                    <span>{t.dashboard.viewTimetable}</span>
+                  </Button>
+                </div>
+              </div>
+            </BentoCard>
+
+            {/* Overall Attendance Ring Tile */}
+            <BentoCard className="lg:col-span-5 p-6 flex flex-col justify-between gap-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-[19px] font-bold text-ink">
+                    {t.dashboard.studentOverallRingTitle}
+                  </h2>
+                  <p className="text-[13px] text-ink-muted tabular-nums">
+                    {t.checkin.requiredThreshold}: {threshold}%
+                  </p>
+                </div>
+                {studentOverall.rate !== null && (
+                  <StatusBadge
+                    status={studentOverall.rate >= threshold ? 'present' : 'absent'}
+                    label={
+                      studentOverall.rate >= threshold
+                        ? t.dashboard.onTrackBadge
+                        : t.dashboard.belowThresholdBadge
+                    }
+                  />
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-center gap-5 py-1">
+                <RingGauge
+                  value={studentOverall.rate}
+                  size={126}
+                  strokeWidth={11}
+                  tone={
+                    studentOverall.rate === null
+                      ? 'violet'
+                      : studentOverall.rate < threshold
+                        ? 'absent'
+                        : 'present'
+                  }
+                  sublabel={`${studentOverall.present + studentOverall.late}/${studentOverall.countable}`}
+                />
+                <div className="grid grid-cols-2 gap-2.5 w-full flex-1">
+                  <div className="p-3 rounded-[12px] bg-present-soft/70 border border-present/20">
+                    <span className="block text-[12px] font-semibold text-present-ink">{t.status.present}</span>
+                    <span className="font-display text-[22px] font-extrabold text-present-ink tabular-nums">
+                      {studentOverall.present}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-[12px] bg-late-soft/70 border border-late/20">
+                    <span className="block text-[12px] font-semibold text-late-ink">{t.status.late}</span>
+                    <span className="font-display text-[22px] font-extrabold text-late-ink tabular-nums">
+                      {studentOverall.late}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-[12px] bg-absent-soft/70 border border-absent/20">
+                    <span className="block text-[12px] font-semibold text-absent-ink">{t.status.absent}</span>
+                    <span className="font-display text-[22px] font-extrabold text-absent-ink tabular-nums">
+                      {studentOverall.absent}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-[12px] bg-leave-soft/70 border border-leave/20">
+                    <span className="block text-[12px] font-semibold text-leave-ink">{t.status.leave}</span>
+                    <span className="font-display text-[22px] font-extrabold text-leave-ink tabular-nums">
+                      {studentOverall.leave}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </BentoCard>
+          </div>
+
+          {/* Attendance Per Subject + Miss Buffer Bento Grid */}
+          <BentoCard className="p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-[20px] font-bold text-ink">
                 {t.dashboard.attendanceBySubject}
@@ -508,24 +571,26 @@ export const DashboardView: React.FC<{
                 }
               />
             ) : (
-              <div className="space-y-3.5">
+              <div className="grid md:grid-cols-2 gap-4">
                 {studentSubjectRates.map((s) => {
                   const isBelow = s.rate !== null && s.rate < threshold;
                   return (
                     <div
                       key={s.classId}
-                      className="p-4 rounded-[12px] border border-line bg-surface-subtle space-y-2.5"
+                      className="p-4 rounded-[16px] border border-line bg-surface-subtle/70 space-y-3"
                     >
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-bold text-[16px] text-ink">{s.subjectName}</p>
+                          <p className="font-display font-bold text-[17px] text-ink leading-snug">
+                            {s.subjectName}
+                          </p>
                           {s.className !== s.subjectName && (
-                            <p className="text-[14px] text-ink-muted">{s.className}</p>
+                            <p className="text-[13px] text-ink-muted">{s.className}</p>
                           )}
                         </div>
-                        <div className="text-right tabular-nums">
+                        <div className="text-right tabular-nums shrink-0">
                           <span
-                            className={`font-display text-[20px] font-extrabold ${
+                            className={`font-display text-[22px] font-extrabold ${
                               s.rate === null
                                 ? 'text-ink-muted'
                                 : isBelow
@@ -535,15 +600,15 @@ export const DashboardView: React.FC<{
                           >
                             {s.rate !== null ? `${s.rate}%` : '—'}
                           </span>
-                          <span className="text-[14px] text-ink-muted ml-2">
-                            ({s.attended}/{s.countable})
+                          <span className="block text-[13px] text-ink-muted">
+                            {s.attended}/{s.countable}
                           </span>
                         </div>
                       </div>
 
                       <div className="h-2.5 rounded-full bg-surface border border-line overflow-hidden">
                         <div
-                          className={`h-full rounded-full ${
+                          className={`h-full rounded-full transition-all duration-300 ${
                             s.rate === null ? 'bg-unmarked' : isBelow ? 'bg-absent' : 'bg-present'
                           }`}
                           style={{ width: `${s.rate ?? 0}%` }}
@@ -553,7 +618,7 @@ export const DashboardView: React.FC<{
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         {renderMissBuffer(s.attended, s.countable)}
                         {s.leave > 0 && (
-                          <span className="text-[14px] text-ink-muted tabular-nums">
+                          <span className="text-[13px] font-medium text-leave-ink tabular-nums">
                             {s.leave} {t.dashboard.approvedLeaveNote}
                           </span>
                         )}
@@ -563,104 +628,201 @@ export const DashboardView: React.FC<{
                 })}
               </div>
             )}
-          </Card>
-
-          {/* 3. Today's Summary Statistics */}
-          <section className="space-y-3">
-            <h2 className="font-display text-[18px] font-bold text-ink">{t.dashboard.statistics}</h2>
-            {kpiCards}
-          </section>
+          </BentoCard>
         </>
       ) : (
-        /* ==================== LECTURER / STAFF HOME ==================== */
+        /* ==================== LECTURER / STAFF BENTO HOME ==================== */
         <>
-          {/* 1. Current or Next Class Hero with Large Take Attendance Button & Live RollStrip */}
-          {focusClass ? (
-            <Card
-              className={`p-5 sm:p-6 space-y-4 ${
-                focusClass.isLive
-                  ? 'bg-lime/25 border-lime-border'
-                  : 'border-violet/35 bg-surface'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[14px] font-bold text-ink">
-                      {focusClass.timingLabel}
-                    </span>
-                    {focusClass.session ? (
-                      <StatusBadge
-                        status={focusClass.isLive ? 'live' : focusClass.session.status}
-                      />
-                    ) : null}
+          {/* Top 12-Col Bento Row: Hero Live/Next Class (8 cols) + Quick Pulse Ring (4 cols) */}
+          <div className="grid lg:grid-cols-12 gap-5 items-stretch">
+            <div className="lg:col-span-8 flex flex-col">
+              {focusClass ? (
+                <BentoCard
+                  variant={focusClass.isLive ? 'live' : 'hero'}
+                  className="p-6 flex-1 flex flex-col justify-between gap-5"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="space-y-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[13px] font-bold uppercase tracking-wide text-ink-muted">
+                          {focusClass.timingLabel}
+                        </span>
+                        {focusClass.session && (
+                          <StatusBadge
+                            status={focusClass.isLive ? 'live' : focusClass.session.status}
+                          />
+                        )}
+                      </div>
+                      <h2 className="font-display text-[26px] sm:text-[30px] font-extrabold text-ink leading-tight">
+                        {focusClass.slot ? focusClass.slot.className : focusClass.session?.className}
+                      </h2>
+                      <p className="text-[15px] text-ink-muted">
+                        {focusClass.slot ? focusClass.slot.subjectName : focusClass.session?.subjectName}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1 text-[14px] font-semibold text-ink tabular-nums">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-line">
+                          <Clock className="w-3.5 h-3.5 text-violet" aria-hidden="true" />
+                          {focusClass.slot
+                            ? `${focusClass.slot.startTime} – ${focusClass.slot.endTime}`
+                            : `${focusClass.session?.startTime} – ${focusClass.session?.endTime}`}
+                        </span>
+                        {(focusClass.slot?.roomCode || focusClass.session?.roomCode) && (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-line">
+                            <DoorOpen className="w-3.5 h-3.5 text-violet" aria-hidden="true" />
+                            {t.common.room} {focusClass.slot?.roomCode || focusClass.session?.roomCode}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <Button
+                      variant={focusClass.isLive ? 'lime' : 'primary'}
+                      size="lg"
+                      disabled={focusClass.slot ? busyId === focusClass.slot.id : false}
+                      onClick={() => {
+                        if (focusClass.session) {
+                          onNavigate('attendance', focusClass.session.id);
+                        } else if (focusClass.slot) {
+                          void startFromTimetable(focusClass.slot);
+                        }
+                      }}
+                      className="min-h-[54px] w-full sm:w-auto text-[16px] px-7 shrink-0"
+                    >
+                      <Play className="w-5 h-5" />
+                      <span>
+                        {focusClass.session
+                          ? t.dashboard.resumeAttendance
+                          : t.dashboard.takeAttendance}
+                      </span>
+                    </Button>
                   </div>
-                  <h2 className="font-display text-[24px] sm:text-[26px] font-extrabold text-ink leading-tight">
-                    {focusClass.slot ? focusClass.slot.className : focusClass.session?.className}
+
+                  <div className="pt-4 border-t border-line">
+                    <RollStrip
+                      entries={buildRollStrip(
+                        focusClass.slot ? focusClass.slot.classId : focusClass.session!.classId,
+                        focusClass.session
+                      )}
+                      showLegend
+                    />
+                  </div>
+                </BentoCard>
+              ) : (
+                <BentoCard variant="hero" className="p-6 flex-1 flex items-center justify-center">
+                  <EmptyState
+                    icon={<CalendarClock className="w-6 h-6" />}
+                    title={t.dashboard.noClassesTodayTitle}
+                    description={t.dashboard.noClassesTodayDesc}
+                    action={
+                      <Button size="lg" onClick={() => onNavigate('attendance')}>
+                        <Play className="w-5 h-5" />
+                        <span>{t.dashboard.startAdHoc}</span>
+                      </Button>
+                    }
+                  />
+                </BentoCard>
+              )}
+            </div>
+
+            {/* Quick Pulse Bento Tile */}
+            <BentoCard className="lg:col-span-4 p-5 flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-[18px] font-bold text-ink">
+                    {t.dashboard.quickPulseTitle}
                   </h2>
-                  <p className="text-[15px] text-ink-muted">
-                    {focusClass.slot ? focusClass.slot.subjectName : focusClass.session?.subjectName}
-                  </p>
-                  <p className="text-[14px] font-semibold text-ink tabular-nums">
-                    {focusClass.slot
-                      ? `${focusClass.slot.startTime} – ${focusClass.slot.endTime} · Room ${focusClass.slot.roomCode}`
-                      : `${focusClass.session?.startTime} – ${focusClass.session?.endTime}${
-                          focusClass.session?.roomCode ? ` · Room ${focusClass.session.roomCode}` : ''
-                        }`}
+                  <p className="text-[13px] text-ink-muted tabular-nums">
+                    {todaySummary.total} {t.dashboard.recordsToday}
                   </p>
                 </div>
-
-                <Button
-                  variant={focusClass.isLive ? 'lime' : 'primary'}
-                  size="lg"
-                  disabled={focusClass.slot ? busyId === focusClass.slot.id : false}
-                  onClick={() => {
-                    if (focusClass.session) {
-                      onNavigate('attendance', focusClass.session.id);
-                    } else if (focusClass.slot) {
-                      void startFromTimetable(focusClass.slot);
-                    }
-                  }}
-                  className="min-h-[54px] w-full sm:w-auto text-[17px] px-7 shrink-0"
-                >
-                  <Play className="w-5 h-5" />
-                  <span>
-                    {focusClass.session
-                      ? t.dashboard.resumeAttendance
-                      : t.dashboard.takeAttendance}
-                  </span>
-                </Button>
+                {unsubmittedSessions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('attendance', unsubmittedSessions[0].id)}
+                    className="min-h-[34px] px-2.5 py-1 rounded-full bg-late-soft border border-late/35 text-late-ink text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer hover:brightness-95"
+                  >
+                    <Clock className="w-3.5 h-3.5 text-late" />
+                    <span className="tabular-nums">{unsubmittedSessions.length} {t.status.draft}</span>
+                  </button>
+                )}
               </div>
 
-              <div className="pt-3 border-t border-line">
-                <RollStrip
-                  entries={buildRollStrip(
-                    focusClass.slot ? focusClass.slot.classId : focusClass.session!.classId,
-                    focusClass.session
-                  )}
-                  showLegend
+              <div className="flex items-center gap-4">
+                <RingGauge
+                  value={todaySummary.rate}
+                  size={104}
+                  strokeWidth={10}
+                  tone={
+                    todaySummary.rate === null
+                      ? 'violet'
+                      : todaySummary.rate < threshold
+                        ? 'late'
+                        : 'present'
+                  }
                 />
+                <div className="grid grid-cols-2 gap-2 flex-1">
+                  <div className="p-2.5 rounded-[12px] bg-surface-subtle border border-line">
+                    <span className="block text-[12px] font-semibold text-ink-muted">{t.status.present}</span>
+                    <span className="font-display text-[20px] font-extrabold text-present-ink tabular-nums">
+                      {todaySummary.present}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-[12px] bg-surface-subtle border border-line">
+                    <span className="block text-[12px] font-semibold text-ink-muted">{t.status.late}</span>
+                    <span className="font-display text-[20px] font-extrabold text-late-ink tabular-nums">
+                      {todaySummary.late}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-[12px] bg-surface-subtle border border-line">
+                    <span className="block text-[12px] font-semibold text-ink-muted">{t.status.absent}</span>
+                    <span className="font-display text-[20px] font-extrabold text-absent-ink tabular-nums">
+                      {todaySummary.absent}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-[12px] bg-surface-subtle border border-line">
+                    <span className="block text-[12px] font-semibold text-ink-muted">{t.status.leave}</span>
+                    <span className="font-display text-[20px] font-extrabold text-leave-ink tabular-nums">
+                      {todaySummary.leave}
+                    </span>
+                  </div>
+                </div>
               </div>
-            </Card>
-          ) : (
-            <Card className="p-5 sm:p-6">
-              <EmptyState
-                icon={<CalendarClock className="w-6 h-6" />}
-                title={t.dashboard.noClassesTodayTitle}
-                description={t.dashboard.noClassesTodayDesc}
-                action={
-                  <Button size="lg" onClick={() => onNavigate('attendance')}>
-                    <Play className="w-5 h-5" />
-                    <span>{t.dashboard.startAdHoc}</span>
-                  </Button>
-                }
-              />
-            </Card>
+            </BentoCard>
+          </div>
+
+          {/* Unsubmitted Sessions Reminder Strip */}
+          {unsubmittedSessions.length > 0 && (
+            <BentoCard className="p-5 border-late/40 bg-late-soft space-y-3">
+              <div className="flex items-center gap-2 text-late-ink">
+                <Clock className="w-5 h-5 shrink-0 text-late" />
+                <h2 className="font-display text-[18px] font-bold">
+                  {t.dashboard.unsubmittedReminders} ({unsubmittedSessions.length})
+                </h2>
+              </div>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {unsubmittedSessions.slice(0, 6).map((s) => (
+                  <div
+                    key={s.id}
+                    className="p-3.5 rounded-[14px] bg-surface border border-line flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-[15px] text-ink truncate">{s.className}</p>
+                      <p className="text-[13px] text-ink-muted tabular-nums">
+                        {s.date} · {s.startTime}
+                      </p>
+                    </div>
+                    <Button size="sm" onClick={() => onNavigate('attendance', s.id)}>
+                      {t.dashboard.openSession}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </BentoCard>
           )}
 
           {/* Other Scheduled Classes Today */}
           {otherTodaySlots.length > 0 && (
-            <Card className="p-5 space-y-4">
+            <BentoCard className="p-5 space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <CalendarClock className="w-5 h-5 text-violet" />
@@ -683,11 +845,11 @@ export const DashboardView: React.FC<{
                   const stripEntries = buildRollStrip(slot.classId, existing);
 
                   return (
-                    <div
+                    <BentoCard
                       key={slot.id}
-                      className={`p-4 rounded-[16px] border flex flex-col justify-between gap-3 ${
-                        isLive ? 'bg-lime/25 border-lime-border' : 'bg-surface border-line'
-                      }`}
+                      variant={isLive ? 'live' : 'default'}
+                      interactive
+                      className="p-4 flex flex-col justify-between gap-3"
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
@@ -701,7 +863,9 @@ export const DashboardView: React.FC<{
                           {existing ? (
                             <StatusBadge status={isLive ? 'live' : existing.status} />
                           ) : (
-                            <span className="text-[14px] font-medium text-ink-muted">Room {slot.roomCode}</span>
+                            <span className="text-[13px] font-medium text-ink-muted">
+                              {t.common.room} {slot.roomCode}
+                            </span>
                           )}
                         </div>
                         <div>
@@ -720,123 +884,90 @@ export const DashboardView: React.FC<{
                         <Play className="w-4 h-4" />
                         <span>{existing ? t.dashboard.resumeAttendance : t.dashboard.takeAttendance}</span>
                       </Button>
-                    </div>
+                    </BentoCard>
                   );
                 })}
               </div>
-            </Card>
+            </BentoCard>
           )}
 
-          {/* 2. Unsubmitted Sessions (Draft or Open) */}
-          {unsubmittedSessions.length > 0 && (
-            <Card className="p-5 border-late/40 bg-late-soft space-y-3">
-              <div className="flex items-center gap-2 text-late-ink">
-                <Clock className="w-5 h-5 shrink-0 text-late" />
-                <h2 className="font-display text-[18px] font-bold">
-                  {t.dashboard.unsubmittedReminders} ({unsubmittedSessions.length})
-                </h2>
-              </div>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {unsubmittedSessions.slice(0, 6).map((s) => (
-                  <div
-                    key={s.id}
-                    className="p-3.5 rounded-[12px] bg-surface border border-line flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-bold text-[15px] text-ink truncate">{s.className}</p>
-                      <p className="text-[14px] text-ink-muted tabular-nums">
-                        {s.date} · {s.startTime}
-                      </p>
-                    </div>
-                    <Button size="sm" onClick={() => onNavigate('attendance', s.id)}>
-                      {t.dashboard.openSession}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
-
-          {/* 3. Statistics (KPIs, Class Trends, Students Below Threshold) */}
-          <section className="space-y-4">
-            <h2 className="font-display text-[18px] font-bold text-ink">{t.dashboard.statistics}</h2>
-            {kpiCards}
-
-            <div className="grid lg:grid-cols-2 gap-6">
-              <Card className="p-5 space-y-4">
-                <h3 className="font-display text-[18px] font-bold text-ink">{t.dashboard.classTrends}</h3>
-                {classTrends.length === 0 ? (
-                  <EmptyState
-                    title="No class attendance history yet"
-                    description="Class attendance trends populate automatically after sessions are submitted."
-                  />
-                ) : (
-                  <div className="space-y-3.5">
-                    {classTrends.map((ct) => (
-                      <div key={ct.classId} className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[15px]">
-                          <span className="font-semibold text-ink">{ct.className}</span>
-                          <span className="font-bold text-ink tabular-nums">
-                            {ct.rate}% ({ct.attended}/{ct.countable})
-                          </span>
-                        </div>
-                        <div className="h-2.5 rounded-full bg-surface-subtle border border-line overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${ct.rate < threshold ? 'bg-late' : 'bg-violet'}`}
-                            style={{ width: `${ct.rate}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-
-              <Card className="p-5 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <TrendingDown className="w-5 h-5 text-absent" />
-                    <h3 className="font-display text-[18px] font-bold text-ink">
-                      {t.dashboard.belowThreshold} (&lt; {threshold}%)
-                    </h3>
-                  </div>
-                  {profile.role !== 'class_monitor' && (
-                    <Button variant="ghost" size="sm" onClick={() => onNavigate('students')}>
-                      <span>{t.nav.students}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </Button>
-                  )}
-                </div>
-                {belowThresholdStudents.length === 0 ? (
-                  <div className="p-6 text-center space-y-2">
-                    <CheckCircle2 className="w-8 h-8 mx-auto text-present" />
-                    <p className="text-[15px] font-semibold text-ink">
-                      All tracked students are at or above {threshold}%.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {belowThresholdStudents.slice(0, 8).map((st) => (
-                      <div
-                        key={st.email}
-                        className="p-3.5 rounded-[12px] border border-absent/30 bg-absent-soft flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-bold text-[15px] text-ink truncate">{st.name}</p>
-                          <p className="text-[14px] text-ink-muted tabular-nums">
-                            {st.code || st.email} · {st.attended}/{st.countable}
-                          </p>
-                        </div>
-                        <span className="font-display text-[19px] font-extrabold text-absent-ink tabular-nums shrink-0">
-                          {st.rate}%
+          {/* Lower 12-Col Bento Analytics Row */}
+          <div className="grid lg:grid-cols-12 gap-5">
+            <BentoCard className="lg:col-span-7 p-5 space-y-4">
+              <h3 className="font-display text-[18px] font-bold text-ink">{t.dashboard.classTrends}</h3>
+              {classTrends.length === 0 ? (
+                <EmptyState
+                  title={t.dashboard.noClassHistoryTitle}
+                  description={t.dashboard.noClassHistoryDesc}
+                />
+              ) : (
+                <div className="space-y-3.5">
+                  {classTrends.map((ct) => (
+                    <div key={ct.classId} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[15px]">
+                        <span className="font-semibold text-ink">{ct.className}</span>
+                        <span className="font-bold text-ink tabular-nums">
+                          {ct.rate}% ({ct.attended}/{ct.countable})
                         </span>
                       </div>
-                    ))}
-                  </div>
+                      <div className="h-2.5 rounded-full bg-surface-subtle border border-line overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            ct.rate < threshold ? 'bg-late' : 'bg-violet'
+                          }`}
+                          style={{ width: `${ct.rate}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </BentoCard>
+
+            <BentoCard className="lg:col-span-5 p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <TrendingDown className="w-5 h-5 text-absent shrink-0" />
+                  <h3 className="font-display text-[18px] font-bold text-ink truncate">
+                    {t.dashboard.belowThreshold} (&lt; {threshold}%)
+                  </h3>
+                </div>
+                {profile.role !== 'class_monitor' && (
+                  <Button variant="ghost" size="sm" onClick={() => onNavigate('students')}>
+                    <span>{t.nav.students}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </Button>
                 )}
-              </Card>
-            </div>
-          </section>
+              </div>
+              {belowThresholdStudents.length === 0 ? (
+                <div className="p-6 text-center space-y-2">
+                  <CheckCircle2 className="w-8 h-8 mx-auto text-present" />
+                  <p className="text-[15px] font-semibold text-ink">
+                    {t.dashboard.allStudentsHealthy.replace('{threshold}', String(threshold))}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {belowThresholdStudents.slice(0, 8).map((st) => (
+                    <div
+                      key={st.email}
+                      className="p-3.5 rounded-[14px] border border-absent/30 bg-absent-soft flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-[15px] text-ink truncate">{st.name}</p>
+                        <p className="text-[13px] text-ink-muted tabular-nums">
+                          {st.code || st.email} · {st.attended}/{st.countable}
+                        </p>
+                      </div>
+                      <span className="font-display text-[19px] font-extrabold text-absent-ink tabular-nums shrink-0">
+                        {st.rate}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </BentoCard>
+          </div>
         </>
       )}
 
@@ -844,7 +975,7 @@ export const DashboardView: React.FC<{
       <Modal
         open={Boolean(holidaySlot)}
         onClose={() => setHolidaySlot(null)}
-        title="Holiday Session Confirmation"
+        title={t.dashboard.holidayConfirmTitle}
       >
         <form
           onSubmit={(e) => {
@@ -855,15 +986,16 @@ export const DashboardView: React.FC<{
           className="space-y-4"
         >
           <p className="text-[15px] text-ink-muted">
-            Today is listed as <strong className="text-ink">{todayHoliday?.name}</strong>. Please state why{' '}
-            <strong className="text-ink">{holidaySlot?.className}</strong> is being held today.
+            {t.dashboard.holidayConfirmBody
+              .replace('{holiday}', todayHoliday?.name ?? '')
+              .replace('{className}', holidaySlot?.className ?? '')}
           </p>
           <Textarea
-            label="Stated Reason (Required)"
+            label={t.dashboard.statedReasonLabel}
             required
             value={holidayReason}
             onChange={(e) => setHolidayReason(e.target.value)}
-            placeholder="e.g., Approved make-up lecture before semester exam"
+            placeholder={t.dashboard.statedReasonPlaceholder}
           />
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={() => setHolidaySlot(null)}>

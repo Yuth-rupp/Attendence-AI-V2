@@ -4,12 +4,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
+  BentoCard,
   Button,
-  Card,
   EmptyState,
   ErrorBanner,
   LoadingSkeleton,
   PaginationBar,
+  RingGauge,
   StatusBadge,
 } from '../components/ui/DesignSystem';
 
@@ -72,6 +73,23 @@ export const StudentProfileView: React.FC = () => {
     [activeStudent, data.records]
   );
 
+  // Exclude approved leave from overall & per-subject attendance rate denominator
+  const overallStats = useMemo(() => {
+    let attended = 0;
+    let countable = 0;
+    let leave = 0;
+    for (const r of studentRecords) {
+      if (r.status === 'leave') {
+        leave++;
+      } else {
+        countable++;
+        if (r.status === 'present' || r.status === 'late') attended++;
+      }
+    }
+    const rate = countable === 0 ? null : Math.round((attended / countable) * 100);
+    return { attended, countable, leave, rate };
+  }, [studentRecords]);
+
   const subjectRates = useMemo(() => {
     const map = new Map<
       string,
@@ -103,12 +121,13 @@ export const StudentProfileView: React.FC = () => {
   );
 
   if (!profile || !['admin', 'hod', 'lecturer'].includes(profile.role)) {
-    return <ErrorBanner message="Student profiles are restricted to permitted staff." />;
+    return <ErrorBanner message={t.students.restrictedError} />;
   }
 
   const totalPages = Math.max(1, Math.ceil(studentRecords.length / PAGE_SIZE));
   const pagedHistory = studentRecords.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const threshold = data.settings.lowAttendanceThreshold;
+  const isBelowThreshold = overallStats.rate !== null && overallStats.rate < threshold;
 
   return (
     <div className="space-y-6">
@@ -118,12 +137,12 @@ export const StudentProfileView: React.FC = () => {
       ) : allStudents.length === 0 ? (
         <EmptyState
           icon={<User className="w-6 h-6" />}
-          title="No enrolled students in your scope"
-          description="Students enrolled in your classes or department will appear here."
+          title={t.students.noStudentsTitle}
+          description={t.students.noStudentsDesc}
         />
       ) : (
         <div className="grid lg:grid-cols-12 gap-6 items-start">
-          <Card className="lg:col-span-4 p-4 space-y-3">
+          <BentoCard className="lg:col-span-4 p-4 space-y-3">
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" />
               <input
@@ -164,7 +183,7 @@ export const StudentProfileView: React.FC = () => {
                       }`}
                     >
                       <p className="font-bold text-[15px] text-ink">{st.name}</p>
-                      <p className="text-[14px] text-ink-muted truncate">
+                      <p className="text-[14px] text-ink-muted truncate tabular-nums">
                         {st.code || st.email}
                       </p>
                     </button>
@@ -172,29 +191,58 @@ export const StudentProfileView: React.FC = () => {
                 })}
               </div>
             )}
-          </Card>
+          </BentoCard>
 
           {activeStudent && (
             <div className="lg:col-span-8 space-y-5">
-              <Card className="p-5 space-y-4">
-                <div>
-                  <h2 className="font-display text-[22px] font-extrabold">{activeStudent.name}</h2>
-                  <p className="text-[14px] text-ink-muted">
-                    {activeStudent.code ? `${activeStudent.code} · ` : ''}
-                    {activeStudent.email}
-                  </p>
-                </div>
+              {/* Executive Bento Header */}
+              <BentoCard variant="hero" className="p-5 sm:p-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+                  <div className="space-y-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-display text-[24px] font-extrabold text-ink">
+                        {activeStudent.name}
+                      </h2>
+                      {overallStats.rate !== null && (
+                        <StatusBadge
+                          status={isBelowThreshold ? 'absent' : 'present'}
+                          label={isBelowThreshold ? t.dashboard.belowThresholdBadge : t.dashboard.onTrackBadge}
+                        />
+                      )}
+                    </div>
+                    <p className="text-[14px] text-ink-muted tabular-nums">
+                      {activeStudent.code ? `${activeStudent.code} · ` : ''}
+                      {activeStudent.email}
+                    </p>
+                    <p className="text-[14px] text-ink-muted tabular-nums">
+                      {overallStats.attended}/{overallStats.countable} {t.students.sessionsLabel}
+                      {overallStats.leave > 0 ? ` · ${overallStats.leave} ${t.dashboard.approvedLeaveNote}` : ''}
+                    </p>
+                  </div>
 
-                <div className="space-y-3">
-                  <h3 className="text-[16px] font-bold">{t.dashboard.attendanceBySubject}</h3>
-                  {subjectRates.length === 0 ? (
-                    <EmptyState
-                      icon={<BookOpen className="w-6 h-6" />}
-                      title="No subject records yet"
-                      description="Subject attendance rates appear after this student has recorded sessions."
-                    />
-                  ) : (
-                    subjectRates.map((sr) => (
+                  <RingGauge
+                    value={overallStats.rate}
+                    size={104}
+                    strokeWidth={9}
+                    tone={overallStats.rate === null ? 'violet' : isBelowThreshold ? 'absent' : 'present'}
+                    displayText={overallStats.rate !== null ? `${overallStats.rate}%` : '—'}
+                    sublabel={t.students.overallAttendance}
+                    ariaLabel={`${t.students.overallAttendance}: ${overallStats.rate !== null ? `${overallStats.rate}%` : '—'}`}
+                  />
+                </div>
+              </BentoCard>
+
+              <BentoCard className="p-5 space-y-4">
+                <h3 className="font-display text-[17px] font-bold">{t.dashboard.attendanceBySubject}</h3>
+                {subjectRates.length === 0 ? (
+                  <EmptyState
+                    icon={<BookOpen className="w-6 h-6" />}
+                    title={t.students.noSubjectRecordsTitle}
+                    description={t.students.noSubjectRecordsDesc}
+                  />
+                ) : (
+                  <div className="space-y-3.5">
+                    {subjectRates.map((sr) => (
                       <div key={sr.subjectName} className="space-y-1.5">
                         <div className="flex flex-wrap justify-between gap-2 text-[15px]">
                           <span className="font-semibold text-ink">{sr.subjectName}</span>
@@ -213,7 +261,7 @@ export const StudentProfileView: React.FC = () => {
                         </div>
                         <div className="h-2.5 rounded-full bg-surface-subtle border border-line overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${
+                            className={`h-full rounded-full transition-all duration-300 ${
                               sr.rate === null
                                 ? 'bg-unmarked'
                                 : sr.rate < threshold
@@ -224,18 +272,20 @@ export const StudentProfileView: React.FC = () => {
                           />
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
-              </Card>
+                    ))}
+                  </div>
+                )}
+              </BentoCard>
 
-              <Card className="p-5 space-y-3">
-                <h3 className="text-[17px] font-bold">Attendance History ({studentRecords.length})</h3>
+              <BentoCard className="p-5 space-y-3">
+                <h3 className="font-display text-[17px] font-bold tabular-nums">
+                  {t.students.attendanceHistory} ({studentRecords.length})
+                </h3>
                 {pagedHistory.length === 0 ? (
                   <EmptyState
                     icon={<CalendarClock className="w-6 h-6" />}
-                    title="No attendance history yet"
-                    description="Confirmed attendance records for this student will appear here."
+                    title={t.students.noHistoryTitle}
+                    description={t.students.noHistoryDesc}
                   />
                 ) : (
                   <>
@@ -243,13 +293,13 @@ export const StudentProfileView: React.FC = () => {
                       {pagedHistory.map((r) => (
                         <div
                           key={r.id}
-                          className="p-3 rounded-[12px] border border-line bg-surface-subtle flex items-center justify-between gap-2"
+                          className="p-3 rounded-[14px] border border-line bg-surface-subtle flex items-center justify-between gap-2"
                         >
                           <div>
                             <p className="font-semibold text-[15px] text-ink">{r.className}</p>
                             <p className="text-[14px] text-ink-muted tabular-nums">
                               {r.date} · {r.method.toUpperCase()}
-                              {r.correctionReason ? ` · Note: ${r.correctionReason}` : ''}
+                              {r.correctionReason ? ` · ${t.students.notePrefix}: ${r.correctionReason}` : ''}
                             </p>
                           </div>
                           <StatusBadge status={r.status} />
@@ -264,26 +314,28 @@ export const StudentProfileView: React.FC = () => {
                     />
                   </>
                 )}
-              </Card>
+              </BentoCard>
 
-              <Card className="p-5 space-y-3">
-                <h3 className="text-[17px] font-bold">Leave & Permission History ({studentLeaves.length})</h3>
+              <BentoCard className="p-5 space-y-3">
+                <h3 className="font-display text-[17px] font-bold tabular-nums">
+                  {t.students.leaveHistory} ({studentLeaves.length})
+                </h3>
                 {studentLeaves.length === 0 ? (
                   <EmptyState
                     icon={<FileCheck2 className="w-6 h-6" />}
-                    title="No leave requests submitted"
-                    description="Any leave or permission requests submitted by this student will appear here."
+                    title={t.students.noLeaveTitle}
+                    description={t.students.noLeaveDesc}
                   />
                 ) : (
                   <div className="space-y-2">
                     {studentLeaves.map((l) => (
                       <div
                         key={l.id}
-                        className="p-3 rounded-[12px] border border-line bg-surface-subtle flex flex-wrap items-center justify-between gap-2"
+                        className="p-3 rounded-[14px] border border-line bg-surface-subtle flex flex-wrap items-center justify-between gap-2"
                       >
                         <div>
-                          <p className="font-semibold text-[15px] text-ink">
-                            {l.className} ({l.fromDate} to {l.toDate})
+                          <p className="font-semibold text-[15px] text-ink tabular-nums">
+                            {l.className} ({l.fromDate} {t.common.to} {l.toDate})
                           </p>
                           <p className="text-[14px] text-ink-muted">{l.reason}</p>
                         </div>
@@ -292,7 +344,7 @@ export const StudentProfileView: React.FC = () => {
                     ))}
                   </div>
                 )}
-              </Card>
+              </BentoCard>
             </div>
           )}
         </div>

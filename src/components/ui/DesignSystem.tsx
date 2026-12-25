@@ -1,4 +1,14 @@
-import React, { Component, type ErrorInfo, type ReactNode, useEffect } from 'react';
+import React, {
+  Component,
+  createContext,
+  type ErrorInfo,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -19,8 +29,19 @@ import {
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { translations } from '../../i18n/translations';
 import { reportClientError } from '../../lib/api';
 import type { AttendanceStatus, UserRole } from '../../types/models';
+
+export function triggerHaptic(durationMs = 12): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(durationMs);
+    }
+  } catch {
+    // Haptics are optional progressive enhancement on mobile devices
+  }
+}
 
 export const Button: React.FC<
   React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -29,7 +50,7 @@ export const Button: React.FC<
   }
 > = ({ variant = 'primary', size = 'md', className = '', children, ...props }) => {
   const base =
-    'inline-flex items-center justify-center gap-2 font-semibold rounded-[12px] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none active:scale-[0.99]';
+    'inline-flex items-center justify-center gap-2 font-semibold rounded-[12px] transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none active:scale-[0.97]';
   const sizing =
     size === 'sm'
       ? 'min-h-[44px] px-3.5 py-2 text-[14px]'
@@ -37,12 +58,11 @@ export const Button: React.FC<
         ? 'min-h-[52px] px-6 py-3 text-[16px]'
         : 'min-h-[44px] px-4 py-2.5 text-[15px]';
   const styles: Record<string, string> = {
-    primary: 'bg-violet hover:bg-violet-hover text-white border border-transparent',
-    secondary:
-      'bg-surface border border-line-strong text-ink hover:bg-surface-subtle',
+    primary: 'bg-violet hover:bg-violet-hover text-white border border-transparent rc-shadow-card',
+    secondary: 'bg-surface border border-line-strong text-ink hover:bg-surface-subtle',
     danger: 'bg-absent hover:bg-absent-hover text-white border border-transparent',
     success: 'bg-present hover:bg-present-hover text-white border border-transparent',
-    lime: 'bg-lime text-lime-ink border border-lime-border hover:brightness-95',
+    lime: 'bg-lime text-lime-ink border border-lime-border hover:brightness-95 rc-shadow-card',
     ghost: 'text-ink hover:bg-surface-subtle border border-transparent',
   };
   return (
@@ -125,20 +145,320 @@ export const Textarea: React.FC<
 };
 
 export const Card: React.FC<{ children: ReactNode; className?: string }> = ({ children, className = '' }) => (
-  <div className={`bg-surface border border-line rounded-[16px] ${className}`}>
+  <div className={`bg-surface border border-line rounded-[16px] rc-shadow-card ${className}`}>
     {children}
   </div>
 );
 
+export type BentoVariant = 'default' | 'hero' | 'live' | 'dark' | 'glass';
+
+export const BentoCard: React.FC<{
+  children: ReactNode;
+  variant?: BentoVariant;
+  interactive?: boolean;
+  className?: string;
+}> = ({ children, variant = 'default', interactive = false, className = '' }) => {
+  const variantStyles: Record<BentoVariant, string> = {
+    default: 'bg-surface border border-line rounded-[16px] rc-shadow-card',
+    hero: 'bg-surface border border-violet/30 rounded-[20px] rc-shadow-card',
+    live: 'bg-lime/20 dark:bg-lime/12 border-2 border-lime-border rounded-[20px] rc-shadow-card',
+    dark: 'bg-bar-bg text-bar-ink border border-white/15 rounded-[20px] rc-shadow-float',
+    glass: 'rc-glass border rounded-[20px] rc-shadow-float',
+  };
+  const hoverStyle = interactive
+    ? 'transition-all duration-150 hover:-translate-y-0.5 hover:border-violet/45'
+    : '';
+  return <div className={`${variantStyles[variant]} ${hoverStyle} ${className}`}>{children}</div>;
+};
+
+export type RingGaugeTone = 'violet' | 'present' | 'late' | 'absent' | 'lime';
+
+export const RingGauge: React.FC<{
+  value: number | null;
+  max?: number;
+  size?: number;
+  strokeWidth?: number;
+  tone?: RingGaugeTone;
+  displayText?: string;
+  sublabel?: string;
+  ariaLabel?: string;
+  className?: string;
+}> = ({
+  value,
+  max = 100,
+  size = 112,
+  strokeWidth = 10,
+  tone = 'violet',
+  displayText,
+  sublabel,
+  ariaLabel,
+  className = '',
+}) => {
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = value === null ? 0 : Math.max(0, Math.min(max, value));
+  const ratio = max > 0 ? clamped / max : 0;
+  const dashOffset = circumference * (1 - ratio);
+
+  const strokeClass: Record<RingGaugeTone, string> = {
+    violet: 'stroke-violet',
+    present: 'stroke-present',
+    late: 'stroke-late',
+    absent: 'stroke-absent',
+    lime: 'stroke-lime',
+  };
+
+  const textClass: Record<RingGaugeTone, string> = {
+    violet: 'text-violet-ink',
+    present: 'text-present-ink',
+    late: 'text-late-ink',
+    absent: 'text-absent-ink',
+    lime: 'text-lime',
+  };
+
+  const centerText = displayText ?? (value === null ? '—' : `${Math.round(value)}%`);
+
+  return (
+    <div
+      className={`relative inline-flex items-center justify-center shrink-0 ${className}`}
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label={ariaLabel ?? `${centerText}${sublabel ? ` ${sublabel}` : ''}`}
+    >
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={strokeWidth}
+          className="stroke-surface-subtle dark:stroke-white/10"
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          className={`${strokeClass[tone]} transition-[stroke-dashoffset] duration-300 ease-out`}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2">
+        <span
+          className={`font-display font-extrabold tabular-nums leading-none ${
+            size >= 110 ? 'text-[26px]' : size >= 84 ? 'text-[20px]' : 'text-[16px]'
+          } ${value === null ? 'text-ink-muted' : textClass[tone]}`}
+        >
+          {centerText}
+        </span>
+        {sublabel && (
+          <span className="text-[12px] font-semibold text-ink-muted mt-1 leading-tight max-w-full truncate">
+            {sublabel}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  icon?: ReactNode;
+  count?: number;
+}
+
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  className = '',
+}: {
+  options: Array<SegmentedOption<T>>;
+  value: T;
+  onChange: (next: T) => void;
+  ariaLabel?: string;
+  className?: string;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      className={`inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-surface-subtle border border-line max-w-full ${className}`}
+    >
+      {options.map((opt) => {
+        const isActive = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => onChange(opt.value)}
+            className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-[14px] font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-[0.97] ${
+              isActive
+                ? 'bg-violet text-white rc-shadow-card'
+                : 'text-ink-muted hover:text-ink hover:bg-surface/70'
+            }`}
+          >
+            {opt.icon}
+            <span>{opt.label}</span>
+            {typeof opt.count === 'number' && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[12px] font-bold tabular-nums leading-none ${
+                  isActive ? 'bg-white/20 text-white' : 'bg-surface text-ink-muted border border-line'
+                }`}
+              >
+                {opt.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ==================== TOAST SYSTEM ==================== */
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  tone?: 'success' | 'info' | 'warning' | 'danger';
+  actionLabel?: string;
+  onAction?: () => void;
+  durationMs?: number;
+}
+
+interface ToastContextValue {
+  pushToast: (toast: Omit<ToastItem, 'id'>) => string;
+  dismissToast: (id: string) => void;
+}
+
+const ToastContext = createContext<ToastContextValue>({
+  pushToast: () => '',
+  dismissToast: () => {},
+});
+
+export const useToast = () => useContext(ToastContext);
+
+export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (toast: Omit<ToastItem, 'id'>) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-2), { ...toast, id }]);
+      const duration = toast.durationMs ?? (toast.onAction ? 6500 : 4200);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, duration);
+      return id;
+    },
+    []
+  );
+
+  const value = useMemo(() => ({ pushToast, dismissToast }), [dismissToast, pushToast]);
+
+  return (
+    <ToastContext.Provider value={value}>
+      {children}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+    </ToastContext.Provider>
+  );
+};
+
+export const ToastContainer: React.FC<{
+  toasts: ToastItem[];
+  onDismiss: (id: string) => void;
+}> = ({ toasts, onDismiss }) => {
+  const { t } = useLanguage();
+  if (toasts.length === 0) return null;
+
+  const toneStyles: Record<NonNullable<ToastItem['tone']>, { wrap: string; icon: ReactNode }> = {
+    success: {
+      wrap: 'bg-surface border-present/45 text-ink',
+      icon: <CheckCircle2 className="w-5 h-5 text-present shrink-0" aria-hidden="true" />,
+    },
+    info: {
+      wrap: 'bg-surface border-violet/45 text-ink',
+      icon: <Info className="w-5 h-5 text-violet shrink-0" aria-hidden="true" />,
+    },
+    warning: {
+      wrap: 'bg-surface border-late/45 text-ink',
+      icon: <AlertTriangle className="w-5 h-5 text-late shrink-0" aria-hidden="true" />,
+    },
+    danger: {
+      wrap: 'bg-surface border-absent/45 text-ink',
+      icon: <AlertCircle className="w-5 h-5 text-absent shrink-0" aria-hidden="true" />,
+    },
+  };
+
+  return (
+    <div
+      aria-live="polite"
+      className="fixed bottom-24 lg:bottom-6 right-4 left-4 sm:left-auto z-50 flex flex-col gap-2 sm:w-[390px] pointer-events-none"
+    >
+      {toasts.map((item) => {
+        const st = toneStyles[item.tone ?? 'success'];
+        return (
+          <div
+            key={item.id}
+            role="status"
+            className={`pointer-events-auto rc-animate-confirm rc-shadow-float flex items-center justify-between gap-3 px-4 py-3 rounded-[16px] border ${st.wrap}`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {st.icon}
+              <p className="text-[14px] font-semibold leading-snug">{item.message}</p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {item.actionLabel && item.onAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    item.onAction?.();
+                    onDismiss(item.id);
+                  }}
+                  className="min-h-[36px] px-3 py-1 rounded-full bg-violet text-white text-[13px] font-bold hover:bg-violet-hover cursor-pointer active:scale-[0.97]"
+                >
+                  {item.actionLabel}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onDismiss(item.id)}
+                aria-label={t.common.dismiss}
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full text-ink-muted hover:bg-surface-subtle hover:text-ink cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 /**
  * Accessible StatusBadge — ALWAYS shows both an icon and a clear word, never color alone.
  * Meets WCAG AA contrast in both light and dark modes.
- * Lime highlight is reserved exclusively for `live` (active class in session), paired with Ink text.
+ * Lime highlight is reserved exclusively for `live`/`open` (active class in session), paired with Ink text and a pulsing live beacon.
  */
 export const StatusBadge: React.FC<{ status: string; label?: string }> = ({ status, label }) => {
   const { t } = useLanguage();
   const key = status.toLowerCase();
   const displayLabel = label ?? (t.status as Record<string, string>)[key] ?? status;
+
+  const isLiveBadge = key === 'live' || key === 'open';
 
   const config: Record<string, { bg: string; icon: ReactNode }> = {
     present: {
@@ -171,11 +491,11 @@ export const StatusBadge: React.FC<{ status: string; label?: string }> = ({ stat
     },
     open: {
       bg: 'bg-lime text-lime-ink border-lime-border',
-      icon: <Radio className="w-4 h-4 shrink-0 text-lime-ink" aria-hidden="true" />,
+      icon: <Radio className="w-3.5 h-3.5 shrink-0 text-lime-ink" aria-hidden="true" />,
     },
     live: {
       bg: 'bg-lime text-lime-ink border-lime-border',
-      icon: <Radio className="w-4 h-4 shrink-0 text-lime-ink" aria-hidden="true" />,
+      icon: <Radio className="w-3.5 h-3.5 shrink-0 text-lime-ink" aria-hidden="true" />,
     },
     absent: {
       bg: 'bg-absent-soft text-absent-ink border-absent/30',
@@ -206,8 +526,14 @@ export const StatusBadge: React.FC<{ status: string; label?: string }> = ({ stat
   const entry = config[key] ?? config.draft;
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[8px] border text-[14px] font-semibold leading-snug whitespace-nowrap ${entry.bg}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[13px] font-bold leading-snug whitespace-nowrap ${entry.bg}`}
     >
+      {isLiveBadge && (
+        <span
+          aria-hidden="true"
+          className="relative inline-block w-2 h-2 rounded-full bg-lime-ink text-lime-ink rc-live-beacon shrink-0"
+        />
+      )}
       {entry.icon}
       <span>{displayLabel}</span>
     </span>
@@ -223,16 +549,27 @@ export interface RollStripEntry {
 /**
  * Signature Rollcall visual element: a row of tactile register blocks—one per enrolled student—
  * colored by attendance status that fills in live as roll is taken.
- * For large classes (>25 students), blocks automatically group into clusters of 5 and wrap cleanly.
+ * Supports hover/focus tooltips, optional click-to-jump (onSelectEntry), and 5-block grouping for >25 students.
  */
 export const RollStrip: React.FC<{
   entries: RollStripEntry[];
   compact?: boolean;
   showLegend?: boolean;
   recentId?: string | null;
+  onSelectEntry?: (id: string) => void;
+  inverted?: boolean;
   className?: string;
-}> = ({ entries, compact = false, showLegend = false, recentId = null, className = '' }) => {
+}> = ({
+  entries,
+  compact = false,
+  showLegend = false,
+  recentId = null,
+  onSelectEntry,
+  inverted = false,
+  className = '',
+}) => {
   const { t } = useLanguage();
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const counts = entries.reduce(
     (acc, item) => {
@@ -250,7 +587,9 @@ export const RollStrip: React.FC<{
     late: 'bg-late border-late',
     absent: 'bg-absent border-absent',
     leave: 'bg-leave border-leave',
-    unmarked: 'bg-unmarked border-line-strong/60',
+    unmarked: inverted
+      ? 'bg-white/20 border-white/25'
+      : 'bg-unmarked border-line-strong/60',
   };
 
   const groupSize = entries.length > 25 ? 5 : entries.length;
@@ -259,11 +598,12 @@ export const RollStrip: React.FC<{
     groups.push(entries.slice(i, i + Math.max(1, groupSize)));
   }
 
+  const hoveredEntry = hoveredId ? entries.find((e) => e.id === hoveredId) ?? null : null;
   const ariaSummary = `${t.rollStrip.label}: ${counts.present} ${t.status.present}, ${counts.late} ${t.status.late}, ${counts.absent} ${t.status.absent}, ${counts.leave} ${t.status.leave}, ${counts.unmarked} ${t.status.unmarked} (${entries.length} ${t.rollStrip.students})`;
 
   if (entries.length === 0) {
     return (
-      <p className={`text-[14px] text-ink-muted ${className}`}>
+      <p className={`text-[14px] ${inverted ? 'text-bar-muted' : 'text-ink-muted'} ${className}`}>
         {t.rollStrip.emptyRoster}
       </p>
     );
@@ -272,22 +612,45 @@ export const RollStrip: React.FC<{
   return (
     <div className={`space-y-2 ${className}`}>
       <div
-        role="img"
+        role={onSelectEntry ? 'group' : 'img'}
         aria-label={ariaSummary}
         className={`flex flex-wrap items-center ${compact ? 'gap-x-1.5 gap-y-1' : 'gap-x-2.5 gap-y-1.5'}`}
+        onMouseLeave={() => setHoveredId(null)}
       >
         {groups.map((group, gIdx) => (
           <div key={gIdx} className={`flex flex-wrap items-center ${compact ? 'gap-0.5' : 'gap-1'}`}>
             {group.map((entry) => {
               const st = entry.status ?? 'unmarked';
               const isRecent = recentId !== null && recentId === entry.id;
+              const tooltipText = entry.label ? `${entry.label} — ${t.status[st]}` : t.status[st];
+              const sizeClass = compact ? 'w-2.5 h-2.5 rounded-[3px]' : 'w-4 h-4 rounded-[5px]';
+
+              if (onSelectEntry) {
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    title={tooltipText}
+                    aria-label={tooltipText}
+                    onMouseEnter={() => setHoveredId(entry.id)}
+                    onFocus={() => setHoveredId(entry.id)}
+                    onBlur={() => setHoveredId((cur) => (cur === entry.id ? null : cur))}
+                    onClick={() => onSelectEntry(entry.id)}
+                    className={`inline-block border transition-transform duration-150 hover:scale-125 focus-visible:scale-125 cursor-pointer ${sizeClass} ${blockStyle[st]} ${
+                      isRecent ? 'rc-animate-mark' : ''
+                    }`}
+                  />
+                );
+              }
+
               return (
                 <span
                   key={entry.id}
-                  title={entry.label ? `${entry.label} — ${t.status[st]}` : t.status[st]}
-                  className={`inline-block rounded-[4px] border transition-colors ${
-                    compact ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5'
-                  } ${blockStyle[st]} ${isRecent ? 'rc-animate-mark' : ''}`}
+                  title={tooltipText}
+                  onMouseEnter={() => setHoveredId(entry.id)}
+                  className={`inline-block border transition-transform duration-150 hover:scale-110 ${sizeClass} ${blockStyle[st]} ${
+                    isRecent ? 'rc-animate-mark' : ''
+                  }`}
                 />
               );
             })}
@@ -295,25 +658,48 @@ export const RollStrip: React.FC<{
         ))}
       </div>
 
+      {!compact && hoveredEntry && (
+        <div
+          className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[13px] font-semibold border ${
+            inverted
+              ? 'bg-white/10 text-bar-ink border-white/20'
+              : 'bg-surface-subtle text-ink border-line'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`w-2.5 h-2.5 rounded-[3px] border ${blockStyle[hoveredEntry.status ?? 'unmarked']}`}
+          />
+          <span>{hoveredEntry.label || hoveredEntry.id}</span>
+          <span className={inverted ? 'text-bar-muted' : 'text-ink-muted'}>
+            · {t.status[hoveredEntry.status ?? 'unmarked']}
+          </span>
+        </div>
+      )}
+
       {showLegend && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] text-ink-muted tabular-nums">
-          <span className="font-semibold text-ink">
+        <div
+          className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] tabular-nums ${
+            inverted ? 'text-bar-muted' : 'text-ink-muted'
+          }`}
+        >
+          <span className={`font-semibold ${inverted ? 'text-bar-ink' : 'text-ink'}`}>
             {markedTotal}/{entries.length} {t.rollStrip.markedSummary}
           </span>
-          <span className="inline-flex items-center gap-1 text-present-ink font-medium">
-            <CheckCircle2 className="w-3.5 h-3.5 text-present" aria-hidden="true" />
+          <span className={`inline-flex items-center gap-1 font-medium ${inverted ? 'text-lime' : 'text-present-ink'}`}>
+            <CheckCircle2 className={`w-3.5 h-3.5 ${inverted ? 'text-lime' : 'text-present'}`} aria-hidden="true" />
             {t.status.present}: {counts.present}
           </span>
-          <span className="inline-flex items-center gap-1 text-late-ink font-medium">
+          <span className={`inline-flex items-center gap-1 font-medium ${inverted ? 'text-bar-ink' : 'text-late-ink'}`}>
             <Clock className="w-3.5 h-3.5 text-late" aria-hidden="true" />
             {t.status.late}: {counts.late}
           </span>
-          <span className="inline-flex items-center gap-1 text-absent-ink font-medium">
+          <span className={`inline-flex items-center gap-1 font-medium ${inverted ? 'text-bar-ink' : 'text-absent-ink'}`}>
             <XCircle className="w-3.5 h-3.5 text-absent" aria-hidden="true" />
             {t.status.absent}: {counts.absent}
           </span>
           {counts.leave > 0 && (
-            <span className="inline-flex items-center gap-1 text-leave-ink font-medium">
+            <span className={`inline-flex items-center gap-1 font-medium ${inverted ? 'text-bar-ink' : 'text-leave-ink'}`}>
               <FileText className="w-3.5 h-3.5 text-leave" aria-hidden="true" />
               {t.status.leave}: {counts.leave}
             </span>
@@ -345,13 +731,16 @@ export const Modal: React.FC<{
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/60 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
-        className={`w-full ${maxWidth} max-h-[90vh] flex flex-col bg-surface rounded-[16px] border border-line-strong overflow-hidden`}
+        className={`w-full ${maxWidth} max-h-[90vh] flex flex-col bg-surface rounded-[20px] border border-line-strong rc-shadow-float overflow-hidden rc-animate-confirm`}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-line">
           <h2 className="font-display text-[19px] font-bold text-ink">{title}</h2>
@@ -359,7 +748,7 @@ export const Modal: React.FC<{
             type="button"
             onClick={onClose}
             aria-label={t.common.closeModal}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[12px] text-ink-muted hover:bg-surface-subtle hover:text-ink cursor-pointer"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-ink-muted hover:bg-surface-subtle hover:text-ink cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -411,7 +800,7 @@ export const LoadingSkeleton: React.FC<{ rows?: number }> = ({ rows = 4 }) => {
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
-          className="h-16 rounded-[16px] bg-surface-subtle border border-line"
+          className="h-16 rounded-[16px] bg-surface-subtle border border-line animate-pulse"
         />
       ))}
     </div>
@@ -528,34 +917,7 @@ export const RoleGuideModal: React.FC<{
   onClose: () => void;
 }> = ({ open, role, onClose }) => {
   const { t } = useLanguage();
-  const guides: Record<UserRole, string[]> = {
-    admin: [
-      'Add staff and students by email and role in Admin — public sign-up is disabled.',
-      'Set up Departments, Subjects, Academic Years, Semesters, Rooms, Classes, and Weekly Timetable (clashes are blocked automatically).',
-      'Use CSV Import to bulk-register students with instant preview and row-level error reporting.',
-      'Archive finished semesters instead of deleting records, and export full college backups in Settings/Admin.',
-    ],
-    hod: [
-      'Review today’s department attendance and students below the alert threshold on your Dashboard.',
-      'Approve or reject pending student Leave and Permission requests with a comment — approved leaves automatically update matching sessions.',
-      'Inspect Student Profiles and export filtered CSV reports protected against formula injection.',
-    ],
-    lecturer: [
-      'Start today’s scheduled classes in one tap from your Dashboard or Attendance tab.',
-      'Run either live 30-second rotating QR Check-In or manual roll call with Present, Late, Absent, and Leave.',
-      'If internet drops during manual marking, changes save locally as "Not submitted" and sync safely without overwriting newer records.',
-      'Assign a substitute lecturer for a single session, cancel a class, or schedule a make-up session anytime.',
-    ],
-    class_monitor: [
-      'Create and prepare a Draft attendance sheet for your assigned class.',
-      'Your lecturer reviews and confirms the draft before official submission.',
-    ],
-    student: [
-      'Scan your lecturer’s 30-second rotating QR code in QR Check-In to mark your attendance.',
-      'Track your attendance percentage per subject and full history on your Dashboard.',
-      'Submit Leave or Permission requests and receive in-app alerts when reviewed.',
-    ],
-  };
+  const steps = t.guides[role];
 
   return (
     <Modal open={open} onClose={onClose} title={`${t.common.helpGuide} — ${t.roles[role]}`}>
@@ -565,7 +927,7 @@ export const RoleGuideModal: React.FC<{
           <span>{t.common.gettingStartedRole}</span>
         </div>
         <ol className="list-decimal pl-5 space-y-2.5 text-[15px] text-ink leading-relaxed">
-          {guides[role].map((step, i) => (
+          {steps.map((step, i) => (
             <li key={i}>{step}</li>
           ))}
         </ol>
@@ -598,19 +960,25 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
 
   render() {
     if (this.state.hasError) {
+      let lang: 'en' | 'km' = 'en';
+      try {
+        const stored = localStorage.getItem('smart_attendance_lang');
+        if (stored === 'km') lang = 'km';
+      } catch {
+        // default to en
+      }
+      const copy = translations[lang].common;
       return (
         <div className="min-h-screen flex items-center justify-center p-6 bg-paper">
           <Card className="max-w-md w-full p-6 text-center space-y-4">
             <div className="w-12 h-12 mx-auto rounded-[14px] bg-absent-soft text-absent flex items-center justify-center border border-absent/30">
               <AlertTriangle className="w-6 h-6" />
             </div>
-            <h1 className="font-display text-[20px] font-bold text-ink">Something went wrong</h1>
-            <p className="text-[15px] text-ink-muted">
-              An unexpected error occurred. Your error report has been recorded without personal data.
-            </p>
+            <h1 className="font-display text-[20px] font-bold text-ink">{copy.somethingWentWrong}</h1>
+            <p className="text-[15px] text-ink-muted">{copy.unexpectedErrorBody}</p>
             <Button onClick={() => window.location.reload()}>
               <RefreshCw className="w-4 h-4" />
-              Reload Rollcall
+              {copy.reloadApp}
             </Button>
           </Card>
         </div>

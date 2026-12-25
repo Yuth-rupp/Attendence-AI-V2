@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -14,6 +15,7 @@ import {
   updateDoc,
   where,
   type QueryConstraint,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
@@ -648,6 +650,48 @@ export async function submitStudentQrCheckIn(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `attendanceRecords/${recordId}`);
   }
+}
+
+export function subscribeToSessionRecords(
+  session: AttendanceSession,
+  actor: UserProfile,
+  onUpdate: (records: AttendanceRecord[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  const constraints: QueryConstraint[] = [where('sessionId', '==', session.id)];
+
+  // Match firestore.rules attendanceRecords read predicates so rules never reject queries
+  if (actor.role === 'hod') {
+    constraints.push(where('departmentId', '==', actor.departmentId || '__none__'));
+  } else if (actor.role === 'lecturer') {
+    if (session.lecturerUid === actor.uid) {
+      constraints.push(where('lecturerUid', '==', actor.uid));
+    } else if (session.substituteUid === actor.uid) {
+      constraints.push(where('substituteUid', '==', actor.uid));
+    } else {
+      return () => {};
+    }
+  } else if (actor.role === 'class_monitor') {
+    constraints.push(where('monitorUid', '==', actor.uid));
+  } else if (actor.role === 'student') {
+    constraints.push(where('studentEmail', '==', actor.email.toLowerCase()));
+  }
+
+  constraints.push(limit(300));
+  const q = query(collection(db, 'attendanceRecords'), ...constraints);
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const next = snap.docs
+        .map((d) => ({ id: d.id, ...normalizeDocTimestamps(d.data() as Record<string, unknown>) }) as AttendanceRecord)
+        .sort((a, b) => (b.checkedInAt || b.updatedAt || '').localeCompare(a.checkedInAt || a.updatedAt || ''));
+      onUpdate(next);
+    },
+    (err) => {
+      onError?.(err instanceof Error ? err : new Error(String(err)));
+    }
+  );
 }
 
 export async function markNotificationRead(notifId: string): Promise<void> {

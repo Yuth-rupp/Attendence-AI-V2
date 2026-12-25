@@ -4,7 +4,7 @@ import { DataProvider } from './contexts/DataContext';
 import { LanguageProvider } from './contexts/LanguageContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AppShell } from './components/layout/AppShell';
-import { ErrorBoundary, LoadingSkeleton } from './components/ui/DesignSystem';
+import { ErrorBoundary, LoadingSkeleton, ToastProvider } from './components/ui/DesignSystem';
 import type { NavTab } from './types/models';
 
 const AdminView = lazy(() => import('./views/AdminView').then((m) => ({ default: m.AdminView })));
@@ -78,11 +78,13 @@ export function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <LanguageProvider>
-          <AuthProvider>
-            <DataProvider>
-              <AuthenticatedApp />
-            </DataProvider>
-          </AuthProvider>
+          <ToastProvider>
+            <AuthProvider>
+              <DataProvider>
+                <AuthenticatedApp />
+              </DataProvider>
+            </AuthProvider>
+          </ToastProvider>
         </LanguageProvider>
       </ThemeProvider>
     </ErrorBoundary>
