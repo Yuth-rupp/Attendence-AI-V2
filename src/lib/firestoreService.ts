@@ -37,7 +37,7 @@ import type {
   UserInvite,
   UserProfile,
 } from '../types/models';
-import { fetchServerTime } from './api';
+import { getAuthoritativeNow, saveBlobFile, type ServerTimeInfo } from './api';
 
 export const DEFAULT_SETTINGS: SystemSettings = {
   lowAttendanceThreshold: 80,
@@ -58,9 +58,9 @@ export async function writeAuditLog(
     oldValue?: string;
     newValue?: string;
     reason?: string;
-  }
-): Promise<void> {
-  const clock = await fetchServerTime();
+  },
+  clock: ServerTimeInfo = getAuthoritativeNow()
+): Promise<AuditLogEntry> {
   const payload: Omit<AuditLogEntry, 'id'> = {
     actorUid: actor.uid,
     actorEmail: actor.email.toLowerCase(),
@@ -74,7 +74,8 @@ export async function writeAuditLog(
     createdAt: clock.iso,
   };
   try {
-    await addDoc(collection(db, 'auditLogs'), payload);
+    const ref = await addDoc(collection(db, 'auditLogs'), payload);
+    return { id: ref.id, ...payload };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, 'auditLogs');
   }
@@ -82,10 +83,10 @@ export async function writeAuditLog(
 
 export async function createNotification(
   recipientUid: string,
-  payload: Omit<AppNotification, 'id' | 'recipientUid' | 'read' | 'createdAt'>
+  payload: Omit<AppNotification, 'id' | 'recipientUid' | 'read' | 'createdAt'>,
+  clock: ServerTimeInfo = getAuthoritativeNow()
 ): Promise<void> {
   if (!recipientUid) return;
-  const clock = await fetchServerTime();
   try {
     await addDoc(collection(db, 'notifications'), {
       recipientUid,
@@ -133,7 +134,7 @@ export async function fetchSystemSettings(): Promise<SystemSettings> {
 }
 
 export async function saveSystemSettings(actor: UserProfile, next: SystemSettings, old: SystemSettings): Promise<void> {
-  const clock = await fetchServerTime();
+  const clock = getAuthoritativeNow();
   try {
     await setDoc(doc(db, 'settings', 'system'), {
       ...next,
@@ -146,7 +147,7 @@ export async function saveSystemSettings(actor: UserProfile, next: SystemSetting
       targetId: 'system',
       oldValue: JSON.stringify({ threshold: old.lowAttendanceThreshold, retentionDays: old.retentionDays }),
       newValue: JSON.stringify({ threshold: next.lowAttendanceThreshold, retentionDays: next.retentionDays }),
-    });
+    }, clock);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'settings/system');
   }
@@ -280,9 +281,9 @@ export async function loadRoleScopedData(user: UserProfile) {
 
 export async function saveInvite(
   actor: UserProfile,
-  invite: Omit<UserInvite, 'id' | 'createdAt' | 'updatedAt' | 'createdByUid' | 'linkedUid'> & { linkedUid?: string }
+  invite: Omit<UserInvite, 'id' | 'createdAt' | 'updatedAt' | 'createdByUid' | 'linkedUid'> & { linkedUid?: string },
+  clock: ServerTimeInfo = getAuthoritativeNow()
 ): Promise<UserInvite> {
-  const clock = await fetchServerTime();
   const normalizedEmail = invite.email.trim().toLowerCase();
   const payload: Omit<UserInvite, 'id'> = {
     email: normalizedEmail,
@@ -303,11 +304,16 @@ export async function saveInvite(
       targetCollection: 'invites',
       targetId: normalizedEmail,
       newValue: JSON.stringify({ role: payload.role, active: payload.active, departmentId: payload.departmentId }),
-    });
+    }, clock);
     return { id: normalizedEmail, ...payload };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `invites/${normalizedEmail}`);
   }
+}
+
+export async function deleteInviteDoc(actor: UserProfile, email: string): Promise<void> {
+  const normalizedEmail = email.trim().toLowerCase();
+  await deleteSimpleDoc(actor, 'invites', normalizedEmail, 'REVOKE_USER_INVITE');
 }
 
 export async function updateUserAccount(
@@ -315,7 +321,7 @@ export async function updateUserAccount(
   targetUser: UserProfile,
   updates: Partial<Pick<UserProfile, 'name' | 'role' | 'active' | 'departmentId' | 'studentCode'>>
 ): Promise<void> {
-  const clock = await fetchServerTime();
+  const clock = getAuthoritativeNow();
   try {
     await updateDoc(doc(db, 'users', targetUser.uid), {
       ...updates,
@@ -330,6 +336,7 @@ export async function updateUserAccount(
         ...(typeof updates.active === 'boolean' ? { active: updates.active } : {}),
         ...(updates.departmentId !== undefined ? { departmentId: updates.departmentId } : {}),
         ...(updates.name ? { name: updates.name } : {}),
+        ...(updates.studentCode !== undefined ? { studentCode: updates.studentCode } : {}),
         updatedAt: clock.iso,
       });
     }
@@ -339,9 +346,9 @@ export async function updateUserAccount(
         : 'UPDATE_USER',
       targetCollection: 'users',
       targetId: targetUser.uid,
-      oldValue: JSON.stringify({ role: targetUser.role, active: targetUser.active, departmentId: targetUser.departmentId }),
+      oldValue: JSON.stringify({ role: targetUser.role, active: targetUser.active, departmentId: targetUser.departmentId, studentCode: targetUser.studentCode ?? '' }),
       newValue: JSON.stringify(updates),
-    });
+    }, clock);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
   }
@@ -351,9 +358,9 @@ export async function createSimpleDoc<T extends Record<string, unknown>>(
   actor: UserProfile,
   colName: string,
   data: T,
-  action: string
+  action: string,
+  clock: ServerTimeInfo = getAuthoritativeNow()
 ): Promise<string> {
-  const clock = await fetchServerTime();
   try {
     const ref = await addDoc(collection(db, colName), {
       ...data,
@@ -366,7 +373,7 @@ export async function createSimpleDoc<T extends Record<string, unknown>>(
       targetCollection: colName,
       targetId: ref.id,
       newValue: JSON.stringify(safeSummary).slice(0, 400),
-    });
+    }, clock);
     return ref.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, colName);
@@ -380,9 +387,9 @@ export async function updateSimpleDoc(
   oldSummary: string,
   updates: Record<string, unknown>,
   action: string,
-  reason?: string
+  reason?: string,
+  clock: ServerTimeInfo = getAuthoritativeNow()
 ): Promise<void> {
-  const clock = await fetchServerTime();
   try {
     await updateDoc(doc(db, colName, docId), {
       ...updates,
@@ -396,7 +403,7 @@ export async function updateSimpleDoc(
       oldValue: oldSummary.slice(0, 400),
       newValue: JSON.stringify(safeSummary).slice(0, 400),
       reason,
-    });
+    }, clock);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${colName}/${docId}`);
   }
@@ -408,13 +415,14 @@ export async function deleteSimpleDoc(
   docId: string,
   action: string
 ): Promise<void> {
+  const clock = getAuthoritativeNow();
   try {
     await deleteDoc(doc(db, colName, docId));
     await writeAuditLog(actor, {
       action,
       targetCollection: colName,
       targetId: docId,
-    });
+    }, clock);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${colName}/${docId}`);
   }
@@ -422,9 +430,9 @@ export async function deleteSimpleDoc(
 
 export async function upsertEnrolment(
   actor: UserProfile,
-  payload: Omit<Enrolment, 'id' | 'createdAt' | 'updatedAt'>
+  payload: Omit<Enrolment, 'id' | 'createdAt' | 'updatedAt'>,
+  clock: ServerTimeInfo = getAuthoritativeNow()
 ): Promise<Enrolment> {
-  const clock = await fetchServerTime();
   const normalizedEmail = payload.studentEmail.trim().toLowerCase();
   const id = `${payload.classId}__${normalizedEmail}`;
   const full: Omit<Enrolment, 'id'> = {
@@ -440,7 +448,7 @@ export async function upsertEnrolment(
       targetCollection: 'enrolments',
       targetId: id,
       newValue: JSON.stringify({ classId: payload.classId, studentEmail: normalizedEmail, active: payload.active }),
-    });
+    }, clock);
     return { id, ...full };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `enrolments/${id}`);
@@ -461,9 +469,9 @@ export async function upsertAttendanceRecordWithVersion(
     checkedInAt?: string;
     correctionReason?: string;
     expectedBaseVersion?: number;
-  }
+  },
+  clock: ServerTimeInfo = getAuthoritativeNow()
 ): Promise<AttendanceRecord> {
-  const clock = await fetchServerTime();
   const normalizedEmail = params.studentEmail.trim().toLowerCase();
   const recordId = `${session.id}__${normalizedEmail}`;
   const ref = doc(db, 'attendanceRecords', recordId);
@@ -531,7 +539,7 @@ export async function upsertAttendanceRecordWithVersion(
         oldValue: existing?.status ?? 'none',
         newValue: params.status,
         reason: params.correctionReason || 'Post-submission update',
-      });
+      }, clock);
     }
 
     return { id: recordId, ...payload };
@@ -549,7 +557,7 @@ export function generateQrCodeSecret(): string {
 export async function rotateSessionQr(
   sessionId: string
 ): Promise<{ qrPayload: string; code: string; expiresAtMs: number }> {
-  const clock = await fetchServerTime();
+  const clock = getAuthoritativeNow();
   const code = generateQrCodeSecret();
   const expiresAtMs = clock.epochMs + 30_000;
   try {
@@ -612,7 +620,7 @@ export async function submitStudentQrCheckIn(
     throw new Error('This session is missing an authoritative opening timestamp.');
   }
 
-  const clock = await fetchServerTime();
+  const clock = getAuthoritativeNow();
   const thresholdMs = Math.round(session.lateThresholdMinutes) * 60_000;
   const status: 'present' | 'late' = clock.epochMs <= openedAtTs + thresholdMs ? 'present' : 'late';
 
@@ -652,12 +660,7 @@ export async function submitStudentQrCheckIn(
   }
 }
 
-export function subscribeToSessionRecords(
-  session: AttendanceSession,
-  actor: UserProfile,
-  onUpdate: (records: AttendanceRecord[]) => void,
-  onError?: (error: Error) => void
-): Unsubscribe {
+function buildSessionRecordsConstraints(session: AttendanceSession, actor: UserProfile): QueryConstraint[] | null {
   const constraints: QueryConstraint[] = [where('sessionId', '==', session.id)];
 
   // Match firestore.rules attendanceRecords read predicates so rules never reject queries
@@ -669,7 +672,7 @@ export function subscribeToSessionRecords(
     } else if (session.substituteUid === actor.uid) {
       constraints.push(where('substituteUid', '==', actor.uid));
     } else {
-      return () => {};
+      return null;
     }
   } else if (actor.role === 'class_monitor') {
     constraints.push(where('monitorUid', '==', actor.uid));
@@ -678,6 +681,27 @@ export function subscribeToSessionRecords(
   }
 
   constraints.push(limit(300));
+  return constraints;
+}
+
+export async function fetchSessionRecordsOnce(
+  session: AttendanceSession,
+  actor: UserProfile
+): Promise<AttendanceRecord[]> {
+  const constraints = buildSessionRecordsConstraints(session, actor);
+  if (!constraints) return [];
+  const items = await listCollection<AttendanceRecord>('attendanceRecords', constraints);
+  return items.sort((a, b) => (b.checkedInAt || b.updatedAt || '').localeCompare(a.checkedInAt || a.updatedAt || ''));
+}
+
+export function subscribeToSessionRecords(
+  session: AttendanceSession,
+  actor: UserProfile,
+  onUpdate: (records: AttendanceRecord[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  const constraints = buildSessionRecordsConstraints(session, actor);
+  if (!constraints) return () => {};
   const q = query(collection(db, 'attendanceRecords'), ...constraints);
 
   return onSnapshot(
@@ -694,6 +718,213 @@ export function subscribeToSessionRecords(
   );
 }
 
+export async function loadScopedCollections(
+  user: UserProfile,
+  keys: Array<
+    | 'users'
+    | 'invites'
+    | 'departments'
+    | 'subjects'
+    | 'academicYears'
+    | 'semesters'
+    | 'rooms'
+    | 'holidays'
+    | 'classes'
+    | 'enrolments'
+    | 'timetableEntries'
+    | 'sessions'
+    | 'records'
+    | 'leaveRequests'
+    | 'notifications'
+    | 'auditLogs'
+    | 'settings'
+  >
+): Promise<Partial<Awaited<ReturnType<typeof loadRoleScopedData>>>> {
+  const out: Record<string, unknown> = {};
+  const email = user.email.toLowerCase();
+  const tasks: Array<Promise<void>> = [];
+
+  for (const key of keys) {
+    if (key === 'departments') {
+      tasks.push(listCollection<Department>('departments', [limit(100)]).then((v) => { out.departments = v; }));
+    } else if (key === 'subjects') {
+      tasks.push(listCollection<Subject>('subjects', [limit(200)]).then((v) => { out.subjects = v; }));
+    } else if (key === 'academicYears') {
+      tasks.push(listCollection<AcademicYear>('academicYears', [limit(30)]).then((v) => { out.academicYears = v; }));
+    } else if (key === 'semesters') {
+      tasks.push(listCollection<Semester>('semesters', [limit(60)]).then((v) => { out.semesters = v; }));
+    } else if (key === 'rooms') {
+      tasks.push(listCollection<Room>('rooms', [limit(100)]).then((v) => { out.rooms = v; }));
+    } else if (key === 'holidays') {
+      tasks.push(listCollection<Holiday>('holidays', [limit(100)]).then((v) => { out.holidays = v; }));
+    } else if (key === 'settings') {
+      tasks.push(fetchSystemSettings().then((v) => { out.settings = v; }));
+    } else if (key === 'notifications') {
+      tasks.push(
+        listCollection<AppNotification>('notifications', [where('recipientUid', '==', user.uid), limit(100)]).then((v) => {
+          v.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          out.notifications = v;
+        })
+      );
+    } else if (key === 'auditLogs' && user.role === 'admin') {
+      tasks.push(
+        listCollection<AuditLogEntry>('auditLogs', [orderBy('createdAt', 'desc'), limit(250)]).then((v) => {
+          out.auditLogs = v;
+        })
+      );
+    } else if (key === 'invites' && user.role === 'admin') {
+      tasks.push(listCollection<UserInvite>('invites', [limit(500)]).then((v) => { out.invites = v; }));
+    } else if (key === 'users') {
+      if (user.role === 'admin') {
+        tasks.push(listCollection<UserProfile>('users', [limit(500)]).then((v) => { out.users = v; }));
+      } else if (user.role === 'hod') {
+        tasks.push(
+          listCollection<UserProfile>('users', [where('departmentId', '==', user.departmentId || '__none__'), limit(300)]).then((v) => {
+            out.users = v;
+          })
+        );
+      } else if (user.role === 'lecturer') {
+        tasks.push(
+          listCollection<UserProfile>('users', [where('role', 'in', ['student', 'class_monitor', 'lecturer']), limit(300)]).then((v) => {
+            out.users = v;
+          })
+        );
+      }
+    } else if (key === 'classes') {
+      const constraints: QueryConstraint[] =
+        user.role === 'admin'
+          ? [limit(300)]
+          : user.role === 'hod'
+            ? [where('departmentId', '==', user.departmentId || '__none__'), limit(200)]
+            : user.role === 'lecturer'
+              ? [where('lecturerUid', '==', user.uid), limit(100)]
+              : [where('monitorUid', '==', user.uid), limit(50)];
+      if (user.role !== 'student') {
+        tasks.push(listCollection<ClassSection>('classes', constraints).then((v) => { out.classes = v; }));
+      }
+    } else if (key === 'enrolments') {
+      const constraints: QueryConstraint[] =
+        user.role === 'admin'
+          ? [limit(1000)]
+          : user.role === 'hod'
+            ? [where('departmentId', '==', user.departmentId || '__none__'), limit(800)]
+            : user.role === 'lecturer'
+              ? [where('lecturerUid', '==', user.uid), limit(500)]
+              : user.role === 'class_monitor'
+                ? [where('monitorUid', '==', user.uid), limit(300)]
+                : [where('studentEmail', '==', email), limit(50)];
+      tasks.push(listCollection<Enrolment>('enrolments', constraints).then((v) => { out.enrolments = v; }));
+    } else if (key === 'timetableEntries') {
+      if (user.role === 'admin') {
+        tasks.push(listCollection<TimetableEntry>('timetableEntries', [limit(500)]).then((v) => { out.timetableEntries = v; }));
+      } else if (user.role === 'hod') {
+        tasks.push(listCollection<TimetableEntry>('timetableEntries', [where('departmentId', '==', user.departmentId || '__none__'), limit(300)]).then((v) => { out.timetableEntries = v; }));
+      } else if (user.role === 'lecturer') {
+        tasks.push(listCollection<TimetableEntry>('timetableEntries', [where('lecturerUid', '==', user.uid), limit(150)]).then((v) => { out.timetableEntries = v; }));
+      }
+    } else if (key === 'sessions') {
+      if (user.role === 'admin') {
+        tasks.push(
+          listCollection<AttendanceSession>('sessions', [limit(400)]).then((v) => {
+            v.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
+            out.sessions = v;
+          })
+        );
+      } else if (user.role === 'hod') {
+        tasks.push(
+          listCollection<AttendanceSession>('sessions', [where('departmentId', '==', user.departmentId || '__none__'), limit(300)]).then((v) => {
+            v.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
+            out.sessions = v;
+          })
+        );
+      } else if (user.role === 'lecturer') {
+        tasks.push(
+          Promise.all([
+            listCollection<AttendanceSession>('sessions', [where('lecturerUid', '==', user.uid), limit(250)]),
+            listCollection<AttendanceSession>('sessions', [where('substituteUid', '==', user.uid), limit(100)]),
+          ]).then(([own, sub]) => {
+            const map = new Map<string, AttendanceSession>();
+            for (const s of [...own, ...sub]) map.set(s.id, s);
+            const v = Array.from(map.values()).sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
+            out.sessions = v;
+          })
+        );
+      } else if (user.role === 'class_monitor') {
+        tasks.push(
+          listCollection<AttendanceSession>('sessions', [where('monitorUid', '==', user.uid), limit(150)]).then((v) => {
+            v.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
+            out.sessions = v;
+          })
+        );
+      }
+    } else if (key === 'records') {
+      if (user.role === 'admin') {
+        tasks.push(
+          listCollection<AttendanceRecord>('attendanceRecords', [limit(1500)]).then((v) => {
+            v.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            out.records = v;
+          })
+        );
+      } else if (user.role === 'hod') {
+        tasks.push(
+          listCollection<AttendanceRecord>('attendanceRecords', [where('departmentId', '==', user.departmentId || '__none__'), limit(1000)]).then((v) => {
+            v.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            out.records = v;
+          })
+        );
+      } else if (user.role === 'lecturer') {
+        tasks.push(
+          Promise.all([
+            listCollection<AttendanceRecord>('attendanceRecords', [where('lecturerUid', '==', user.uid), limit(1000)]),
+            listCollection<AttendanceRecord>('attendanceRecords', [where('substituteUid', '==', user.uid), limit(400)]),
+          ]).then(([own, sub]) => {
+            const map = new Map<string, AttendanceRecord>();
+            for (const r of [...own, ...sub]) map.set(r.id, r);
+            const v = Array.from(map.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            out.records = v;
+          })
+        );
+      } else if (user.role === 'class_monitor') {
+        tasks.push(
+          listCollection<AttendanceRecord>('attendanceRecords', [where('monitorUid', '==', user.uid), limit(500)]).then((v) => {
+            v.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            out.records = v;
+          })
+        );
+      } else {
+        tasks.push(
+          listCollection<AttendanceRecord>('attendanceRecords', [where('studentEmail', '==', email), limit(500)]).then((v) => {
+            v.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            out.records = v;
+          })
+        );
+      }
+    } else if (key === 'leaveRequests') {
+      const constraints: QueryConstraint[] =
+        user.role === 'admin'
+          ? [limit(300)]
+          : user.role === 'hod'
+            ? [where('departmentId', '==', user.departmentId || '__none__'), limit(250)]
+            : user.role === 'lecturer'
+              ? [where('lecturerUid', '==', user.uid), limit(200)]
+              : user.role === 'student'
+                ? [where('studentUid', '==', user.uid), limit(100)]
+                : [];
+      if (constraints.length > 0) {
+        tasks.push(
+          listCollection<LeaveRequest>('leaveRequests', constraints).then((v) => {
+            v.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            out.leaveRequests = v;
+          })
+        );
+      }
+    }
+  }
+
+  await Promise.all(tasks);
+  return out as Partial<Awaited<ReturnType<typeof loadRoleScopedData>>>;
+}
+
 export async function markNotificationRead(notifId: string): Promise<void> {
   try {
     await updateDoc(doc(db, 'notifications', notifId), { read: true });
@@ -703,13 +934,13 @@ export async function markNotificationRead(notifId: string): Promise<void> {
 }
 
 export async function exportFullCollegeBackup(actor: UserProfile, data: Record<string, unknown>): Promise<void> {
-  const clock = await fetchServerTime();
+  const clock = getAuthoritativeNow();
   await writeAuditLog(actor, {
     action: 'FULL_DATA_EXPORT',
     targetCollection: 'system',
     targetId: `backup_${clock.date}`,
     newValue: `Exported backup snapshot at ${clock.iso}`,
-  });
+  }, clock);
 
   const payload = {
     exportedAt: clock.iso,
@@ -719,12 +950,5 @@ export async function exportFullCollegeBackup(actor: UserProfile, data: Record<s
     collections: data,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `rollcall-backup-${clock.date}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  await saveBlobFile(blob, `rollcall-backup-${clock.date}.json`);
 }

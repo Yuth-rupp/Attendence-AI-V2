@@ -10,6 +10,11 @@ export interface ServerTimeInfo {
   timezone: string;
 }
 
+const SERVER_SYNC_TTL_MS = 5 * 60 * 1000;
+let serverOffsetMs = 0;
+let lastServerSyncMs = 0;
+let syncInFlight: Promise<ServerTimeInfo> | null = null;
+
 export function formatLocalPhnomPenhNow(now: Date = new Date()): ServerTimeInfo {
   const formatter = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Phnom_Penh',
@@ -52,6 +57,116 @@ export function formatLocalPhnomPenhNow(now: Date = new Date()): ServerTimeInfo 
   };
 }
 
+/**
+ * Synchronous authoritative Asia/Phnom_Penh timestamp using the cached server-clock offset.
+ * Avoids firing per-row HTTP requests to `/api/time`.
+ */
+export function getAuthoritativeNow(): ServerTimeInfo {
+  return formatLocalPhnomPenhNow(new Date(Date.now() + serverOffsetMs));
+}
+
+export async function syncServerTime(force = false): Promise<ServerTimeInfo> {
+  const nowLocal = Date.now();
+  if (!force && lastServerSyncMs > 0 && nowLocal - lastServerSyncMs < SERVER_SYNC_TTL_MS) {
+    return getAuthoritativeNow();
+  }
+  if (syncInFlight) return syncInFlight;
+
+  syncInFlight = (async () => {
+    try {
+      const reqStart = Date.now();
+      const res = await fetch('/api/time');
+      if (!res.ok) throw new Error('Time fetch failed');
+      const data = (await res.json()) as ServerTimeInfo;
+      const reqEnd = Date.now();
+      const midpoint = reqStart + Math.round((reqEnd - reqStart) / 2);
+      if (typeof data.epochMs === 'number' && Number.isFinite(data.epochMs)) {
+        serverOffsetMs = data.epochMs - midpoint;
+        lastServerSyncMs = reqEnd;
+      }
+      return getAuthoritativeNow();
+    } catch {
+      return getAuthoritativeNow();
+    } finally {
+      syncInFlight = null;
+    }
+  })();
+
+  return syncInFlight;
+}
+
+export async function fetchServerTime(): Promise<ServerTimeInfo> {
+  return syncServerTime(false);
+}
+
+/**
+ * Executes async operations in bounded parallel chunks (default 8)
+ * to keep bulk saves/imports fast without overwhelming Firestore or the browser.
+ */
+export async function runInBatches<T, R>(
+  items: T[],
+  worker: (item: T, index: number) => Promise<R>,
+  concurrency = 8
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  const size = Math.max(1, concurrency);
+  for (let i = 0; i < items.length; i += size) {
+    const slice = items.slice(i, i + size);
+    const settled = await Promise.all(slice.map((item, offset) => worker(item, i + offset)));
+    for (let j = 0; j < settled.length; j++) {
+      results[i + j] = settled[j];
+    }
+  }
+  return results;
+}
+
+function isIosOrStandaloneMobile(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (ua.includes('Mac') && typeof document !== 'undefined' && 'ontouchend' in document);
+  const isStandalone =
+    (typeof window !== 'undefined' && window.matchMedia?.('(display-mode: standalone)').matches) ||
+    Boolean((navigator as { standalone?: boolean }).standalone);
+  return isIos || isStandalone;
+}
+
+/**
+ * iOS Safari & mobile PWA-safe file saver.
+ * Uses native Web Share (`navigator.share({ files })`) when supported on iOS/standalone PWAs,
+ * or falls back to an `<a download>` blob link with a 10-second revoke delay.
+ */
+export async function saveBlobFile(blob: Blob, filename: string): Promise<void> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+  if (isIosOrStandaloneMobile() && typeof File !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
+      const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
+      if (!nav.canShare || nav.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: filename });
+        return;
+      }
+    } catch (err) {
+      // User cancelled share sheet or platform blocked file share — don't throw on abort
+      if (err instanceof Error && err.name === 'AbortError') return;
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  // Delayed revoke prevents truncated downloads in iOS Safari & mobile browsers
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 10_000);
+}
+
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const user = auth.currentUser;
   if (!user) {
@@ -62,16 +177,6 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,
   };
-}
-
-export async function fetchServerTime(): Promise<ServerTimeInfo> {
-  try {
-    const res = await fetch('/api/time');
-    if (!res.ok) throw new Error('Time fetch failed');
-    return (await res.json()) as ServerTimeInfo;
-  } catch {
-    return formatLocalPhnomPenhNow();
-  }
 }
 
 export async function fetchBootstrapStatus(): Promise<{
@@ -153,14 +258,7 @@ export async function downloadSafeCsv(params: {
   }
 
   const blob = new Blob(['\uFEFF' + csvText], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${params.filename}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  await saveBlobFile(blob, `${params.filename}.csv`);
 }
 
 export async function validateTimetableClashApi(params: {

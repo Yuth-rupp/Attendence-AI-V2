@@ -18,6 +18,7 @@ import {
   Moon,
   MoreHorizontal,
   QrCode,
+  Search,
   Settings,
   ShieldCheck,
   Sun,
@@ -30,7 +31,13 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import type { NavTab, UserRole } from '../../types/models';
-import { Button, OfflineIndicator, RoleGuideModal } from '../ui/DesignSystem';
+import {
+  Button,
+  CommandPalette,
+  type CommandPaletteItem,
+  OfflineIndicator,
+  RoleGuideModal,
+} from '../ui/DesignSystem';
 
 interface NavItem {
   id: NavTab;
@@ -92,6 +99,7 @@ export const AppShell: React.FC<{
   const [guideOpen, setGuideOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const visibleNav = useMemo(
@@ -118,6 +126,17 @@ export const AppShell: React.FC<{
   );
 
   useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
+
+  useEffect(() => {
     if (!menuOpen && !moreOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -137,6 +156,94 @@ export const AppShell: React.FC<{
       document.removeEventListener('mousedown', onPointerDown);
     };
   }, [menuOpen, moreOpen]);
+
+  const commandItems = useMemo<CommandPaletteItem[]>(() => {
+    if (!profile) return [];
+    const items: CommandPaletteItem[] = [];
+
+    for (const nav of visibleNav) {
+      const Icon = nav.icon;
+      items.push({
+        id: `page-${nav.id}`,
+        group: t.command.pagesGroup,
+        label: t.nav[nav.labelKey],
+        keywords: nav.id,
+        icon: <Icon className="w-4 h-4 shrink-0" />,
+        onSelect: () => {
+          onSelectTab(nav.id);
+          setMoreOpen(false);
+          setMenuOpen(false);
+        },
+      });
+    }
+
+    if (profile.role !== 'student') {
+      items.push({
+        id: 'action-start-attendance',
+        group: t.command.actionsGroup,
+        label: t.command.startTodayClass,
+        icon: <CheckSquare className="w-4 h-4 shrink-0" />,
+        onSelect: () => onSelectTab('attendance'),
+      });
+    } else {
+      items.push({
+        id: 'action-scan-qr',
+        group: t.command.actionsGroup,
+        label: t.dashboard.scanToCheckIn,
+        icon: <QrCode className="w-4 h-4 shrink-0" />,
+        onSelect: () => onSelectTab('checkin'),
+      });
+    }
+
+    items.push({
+      id: 'action-toggle-theme',
+      group: t.command.actionsGroup,
+      label: t.command.toggleTheme,
+      icon: theme === 'dark' ? <Sun className="w-4 h-4 shrink-0" /> : <Moon className="w-4 h-4 shrink-0" />,
+      onSelect: () => toggleTheme(),
+    });
+
+    items.push({
+      id: 'action-switch-lang',
+      group: t.command.actionsGroup,
+      label: t.command.switchLang,
+      icon: <Languages className="w-4 h-4 shrink-0" />,
+      onSelect: () => setLang(lang === 'en' ? 'km' : 'en'),
+    });
+
+    for (const cls of data.classes.slice(0, 12)) {
+      items.push({
+        id: `cls-${cls.id}`,
+        group: t.command.classesGroup,
+        label: `${cls.code} — ${cls.name}`,
+        sublabel: cls.subjectName,
+        keywords: cls.lecturerName,
+        icon: <CalendarDays className="w-4 h-4 shrink-0" />,
+        onSelect: () => onSelectTab(profile.role === 'student' ? 'timetable' : 'attendance'),
+      });
+    }
+
+    if (['admin', 'hod', 'lecturer'].includes(profile.role)) {
+      const seen = new Set<string>();
+      for (const en of data.enrolments) {
+        const em = en.studentEmail.toLowerCase();
+        if (seen.has(em)) continue;
+        seen.add(em);
+        if (seen.size > 15) break;
+        items.push({
+          id: `st-${em}`,
+          group: t.command.studentsGroup,
+          label: en.studentName,
+          sublabel: en.studentCode || em,
+          keywords: em,
+          icon: <Users className="w-4 h-4 shrink-0" />,
+          onSelect: () => onSelectTab('students'),
+        });
+      }
+    }
+
+    return items;
+  }, [data.classes, data.enrolments, lang, onSelectTab, profile, setLang, t, theme, toggleTheme, visibleNav]);
 
   if (!profile) return null;
 
@@ -186,7 +293,7 @@ export const AppShell: React.FC<{
           role="region"
           aria-label={t.demoModeBanner}
           title={t.demoModeBanner}
-          className="bg-bar-bg text-bar-ink min-h-[44px] px-3 sm:px-6 flex items-center justify-between gap-2 border-b border-white/10"
+          className="no-print bg-bar-bg text-bar-ink min-h-[44px] px-3 sm:px-6 flex items-center justify-between gap-2 border-b border-white/10"
         >
           <div className="flex items-center gap-2 min-w-0 text-[14px]">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-lime text-lime-ink font-bold text-[12px] shrink-0">
@@ -226,7 +333,7 @@ export const AppShell: React.FC<{
 
       <div className="flex-1 flex min-h-0">
         {/* Desktop Refined Left Rail */}
-        <aside className="hidden lg:flex lg:flex-col lg:w-64 shrink-0 bg-surface border-r border-line">
+        <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 shrink-0 bg-surface border-r border-line">
           <div className="p-5 flex items-center gap-3 border-b border-line">
             <div className="w-10 h-10 rounded-[14px] bg-violet text-white flex items-center justify-center shrink-0 rc-shadow-card">
               <GraduationCap className="w-6 h-6" aria-hidden="true" />
@@ -235,6 +342,22 @@ export const AppShell: React.FC<{
               <p className="font-display text-[19px] font-extrabold text-ink truncate leading-tight">{t.appName}</p>
               <p className="text-[13px] font-medium text-ink-muted truncate">{t.roles[profile.role]}</p>
             </div>
+          </div>
+
+          <div className="px-3 pt-3">
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              className="w-full min-h-[40px] px-3 rounded-full rc-glass border border-line-strong text-[13px] font-semibold text-ink-muted hover:text-ink flex items-center justify-between gap-2 cursor-pointer transition-colors"
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{t.command.trigger}</span>
+              </span>
+              <kbd className="px-1.5 py-0.5 rounded-[6px] bg-surface-subtle border border-line text-[11px] font-bold text-ink-muted">
+                ⌘K
+              </kbd>
+            </button>
           </div>
 
           <nav aria-label="Primary navigation" className="flex-1 p-3 space-y-1 overflow-y-auto">
@@ -286,7 +409,7 @@ export const AppShell: React.FC<{
         {/* Main Content Column */}
         <div className="flex-1 flex flex-col min-w-0">
           {/* Compact Frosted-Glass Sticky Top Header */}
-          <header className="sticky top-0 z-30 rc-glass border-b px-3 sm:px-6 min-h-[60px] py-2 flex items-center justify-between gap-2">
+          <header className="no-print sticky top-0 z-30 rc-glass border-b px-3 sm:px-6 min-h-[60px] py-2 flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1 flex items-center gap-3">
               <div className="lg:hidden w-9 h-9 rounded-[12px] bg-violet text-white flex items-center justify-center shrink-0">
                 <GraduationCap className="w-5 h-5" aria-hidden="true" />
@@ -303,6 +426,21 @@ export const AppShell: React.FC<{
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCmdOpen(true)}
+                aria-label={t.command.trigger}
+                className="min-w-[44px] min-h-[44px] px-3 flex items-center justify-center gap-2 rounded-full border border-line-strong bg-surface/90 text-ink hover:bg-surface-subtle transition-all duration-150 cursor-pointer active:scale-[0.97]"
+              >
+                <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline text-[13px] font-semibold text-ink-muted">
+                  {t.command.trigger}
+                </span>
+                <kbd className="hidden md:inline px-1.5 py-0.5 rounded-[6px] bg-surface-subtle border border-line text-[11px] font-bold text-ink-muted">
+                  ⌘K
+                </kbd>
+              </button>
+
               <button
                 type="button"
                 onClick={() => handleSelectNav('notifications')}
@@ -439,7 +577,7 @@ export const AppShell: React.FC<{
       {/* Floating Frosted-Glass Mobile Bottom Dock: 4 primary items + "More" */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="lg:hidden fixed bottom-2.5 inset-x-2.5 z-30 rc-glass border rounded-[20px] rc-shadow-float px-1.5 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-5 items-stretch gap-0.5"
+        className="no-print lg:hidden fixed bottom-2.5 inset-x-2.5 z-30 rc-glass border rounded-[20px] rc-shadow-float px-1.5 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-5 items-stretch gap-0.5"
       >
         {primaryMobileNav.map((item) => {
           const Icon = item.icon;
@@ -559,6 +697,7 @@ export const AppShell: React.FC<{
         </div>
       )}
 
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={commandItems} />
       <RoleGuideModal open={guideOpen} role={profile.role} onClose={handleCloseGuide} />
     </div>
   );

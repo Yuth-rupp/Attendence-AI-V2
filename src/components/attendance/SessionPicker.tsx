@@ -21,7 +21,7 @@ export const SessionPicker: React.FC<{
   const { t } = useLanguage();
 
   return (
-    <BentoCard className="lg:col-span-4 p-4 space-y-3">
+    <BentoCard className="no-print lg:col-span-4 p-4 space-y-3">
       <h3 className="font-display text-[17px] font-bold text-ink">
         {t.attendance.recentSessions} ({sessions.length})
       </h3>

@@ -320,3 +320,81 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Spatial lighting spotlight for Auth hero, Live Class hero tile, and QR Projector header */
+.rc-hero-glow {
+  position: relative;
+  overflow: hidden;
+}
+
+.rc-hero-glow::before {
+  content: '';
+  position: absolute;
+  inset: -40% -20% auto auto;
+  width: 68%;
+  height: 160%;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 72% 28%, rgba(91, 61, 245, 0.14) 0%, rgba(91, 61, 245, 0) 62%),
+    radial-gradient(ellipse at 45% 18%, rgba(200, 245, 90, 0.16) 0%, rgba(200, 245, 90, 0) 58%);
+  z-index: 0;
+}
+
+.dark .rc-hero-glow::before {
+  background:
+    radial-gradient(ellipse at 72% 28%, rgba(110, 84, 255, 0.28) 0%, rgba(110, 84, 255, 0) 62%),
+    radial-gradient(ellipse at 45% 18%, rgba(200, 245, 90, 0.14) 0%, rgba(200, 245, 90, 0) 56%);
+}
+
+.rc-hero-glow > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Crisp black-on-white print / Save PDF styling for Khmer + English attendance sheets */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    font-size: 11pt !important;
+  }
+
+  .no-print,
+  aside,
+  header,
+  nav[aria-label] {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  th,
+  td {
+    border: 1px solid #333333 !important;
+    padding: 6px 8px !important;
+    color: #000000 !important;
+  }
+}
+
+.print-only {
+  display: none;
+}
+

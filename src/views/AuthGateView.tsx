@@ -190,7 +190,7 @@ export const AuthGateView: React.FC = () => {
                 </div>
 
                 {/* Interactive Mini RollStrip Preview Bento Tile */}
-                <BentoCard variant="live" className="p-5 space-y-3.5">
+                <BentoCard variant="live" className="p-5 space-y-3.5 rc-hero-glow">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="font-display text-[17px] font-extrabold text-ink">

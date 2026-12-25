@@ -3,6 +3,7 @@ import type {
   AppNotification,
   AttendanceRecord,
   AttendanceSession,
+  AttendanceStatus,
   AuditLogEntry,
   ClassSection,
   Department,
@@ -40,17 +41,42 @@ export interface IsolatedDemoStore {
   settings: SystemSettings;
 }
 
+function shiftDateString(baseDate: string, deltaDays: number): string {
+  const [y, m, d] = baseDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
 export function createIsolatedDemoStore(): IsolatedDemoStore {
   const clock = formatLocalPhnomPenhNow();
   const today = clock.date;
-  const dow = clock.dayOfWeek;
   const nowIso = clock.iso;
+
+  const studentDefs: Array<{ uid: string; email: string; name: string; code: string; role?: UserRole }> = [
+    { uid: 'demo-monitor', email: 'monitor@demo.college.edu.kh', name: 'Bopha Seng', code: 'CS-2026-001', role: 'class_monitor' },
+    { uid: 'demo-student', email: 'student@demo.college.edu.kh', name: 'Sovann Pich', code: 'CS-2026-014' },
+    { uid: 'demo-student-2', email: 'maly.chhun@demo.college.edu.kh', name: 'Maly Chhun', code: 'CS-2026-015' },
+    { uid: 'demo-student-3', email: 'dara.sok@demo.college.edu.kh', name: 'Dara Sok', code: 'CS-2026-016' },
+    { uid: 'demo-student-4', email: 'sreyneath.lim@demo.college.edu.kh', name: 'Sreyneath Lim', code: 'CS-2026-017' },
+    { uid: 'demo-student-5', email: 'visal.nhem@demo.college.edu.kh', name: 'Visal Nhem', code: 'CS-2026-018' },
+    { uid: 'demo-student-6', email: 'kanya.ouk@demo.college.edu.kh', name: 'Kanya Ouk', code: 'CS-2026-019' },
+    { uid: 'demo-student-7', email: 'piseth.heng@demo.college.edu.kh', name: 'Piseth Heng', code: 'CS-2026-020' },
+    { uid: 'demo-student-8', email: 'chantra.ly@demo.college.edu.kh', name: 'Chantra Ly', code: 'CS-2026-021' },
+    { uid: 'demo-student-9', email: 'rith.kim@demo.college.edu.kh', name: 'Rith Kim', code: 'CS-2026-022' },
+    { uid: 'demo-student-10', email: 'soklin.tey@demo.college.edu.kh', name: 'Soklin Tey', code: 'CS-2026-023' },
+    { uid: 'demo-student-11', email: 'vireak.meas@demo.college.edu.kh', name: 'Vireak Meas', code: 'CS-2026-024' },
+    { uid: 'demo-student-12', email: 'nita.chea@demo.college.edu.kh', name: 'Nita Chea', code: 'CS-2026-025' },
+    { uid: 'demo-student-13', email: 'bunthoeun.phan@demo.college.edu.kh', name: 'Bunthoeun Phan', code: 'CS-2026-026' },
+  ];
 
   const users: UserProfile[] = [
     {
       uid: 'demo-admin',
       email: 'admin@demo.college.edu.kh',
-      name: 'Sokha Chan (Demo Admin)',
+      name: 'Sokha Chan (Admin)',
       role: 'admin',
       active: true,
       departmentId: 'dept-cs',
@@ -60,7 +86,7 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
     {
       uid: 'demo-hod',
       email: 'hod.cs@demo.college.edu.kh',
-      name: 'Dr. Dara Meas (Demo HoD)',
+      name: 'Dr. Dara Meas (HoD)',
       role: 'hod',
       active: true,
       departmentId: 'dept-cs',
@@ -70,7 +96,7 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
     {
       uid: 'demo-lecturer',
       email: 'lecturer@demo.college.edu.kh',
-      name: 'Prof. Vanna Keo (Demo Lecturer)',
+      name: 'Prof. Vanna Keo',
       role: 'lecturer',
       active: true,
       departmentId: 'dept-cs',
@@ -80,43 +106,37 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
     {
       uid: 'demo-lecturer-2',
       email: 'substitute@demo.college.edu.kh',
-      name: 'Prof. Rithy Nhem (Demo Substitute)',
+      name: 'Prof. Rithy Nhem',
       role: 'lecturer',
       active: true,
       departmentId: 'dept-cs',
       createdAt: nowIso,
       updatedAt: nowIso,
     },
-    {
-      uid: 'demo-monitor',
-      email: 'monitor@demo.college.edu.kh',
-      name: 'Bopha Seng (Demo Monitor)',
-      role: 'class_monitor',
+    ...studentDefs.map((s) => ({
+      uid: s.uid,
+      email: s.email,
+      name: s.name,
+      role: (s.role ?? 'student') as UserRole,
       active: true,
       departmentId: 'dept-cs',
-      studentCode: 'CS-2026-001',
+      studentCode: s.code,
       createdAt: nowIso,
       updatedAt: nowIso,
-    },
+    })),
+  ];
+
+  const invites: UserInvite[] = [
     {
-      uid: 'demo-student',
-      email: 'student@demo.college.edu.kh',
-      name: 'Sovann Pich (Demo Student)',
+      id: 'new.student@demo.college.edu.kh',
+      email: 'new.student@demo.college.edu.kh',
+      name: 'Sreymao Touch',
       role: 'student',
-      active: true,
       departmentId: 'dept-cs',
-      studentCode: 'CS-2026-014',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    {
-      uid: 'demo-student-2',
-      email: 'maly.chhun@demo.college.edu.kh',
-      name: 'Maly Chhun (Demo Student)',
-      role: 'student',
+      studentCode: 'CS-2026-041',
       active: true,
-      departmentId: 'dept-cs',
-      studentCode: 'CS-2026-015',
+      linkedUid: '',
+      createdByUid: 'demo-admin',
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -130,6 +150,8 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
   const subjects: Subject[] = [
     { id: 'sub-web', code: 'CS301', name: 'Web Application Engineering', departmentId: 'dept-cs', credits: 3, createdAt: nowIso, updatedAt: nowIso },
     { id: 'sub-db', code: 'CS304', name: 'Database Systems', departmentId: 'dept-cs', credits: 3, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'sub-sec', code: 'CS310', name: 'Cybersecurity Fundamentals', departmentId: 'dept-cs', credits: 3, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'sub-mob', code: 'CS322', name: 'Mobile App Development', departmentId: 'dept-cs', credits: 3, createdAt: nowIso, updatedAt: nowIso },
   ];
 
   const academicYears: AcademicYear[] = [
@@ -143,10 +165,13 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
   const rooms: Room[] = [
     { id: 'room-a201', code: 'A201', name: 'Software Lab A201', building: 'Building A', capacity: 45, active: true, createdAt: nowIso },
     { id: 'room-b104', code: 'B104', name: 'Lecture Hall B104', building: 'Building B', capacity: 60, active: true, createdAt: nowIso },
+    { id: 'room-c302', code: 'C302', name: 'Network Lab C302', building: 'Building C', capacity: 35, active: true, createdAt: nowIso },
+    { id: 'room-a105', code: 'A105', name: 'Mobile Studio A105', building: 'Building A', capacity: 40, active: true, createdAt: nowIso },
   ];
 
   const holidays: Holiday[] = [
     { id: 'hol-kny', date: '2026-04-14', name: 'Khmer New Year', description: 'National Public Holiday', academicYearId: 'ay-2026', createdAt: nowIso },
+    { id: 'hol-visak', date: '2026-05-01', name: 'International Labor Day', description: 'National Public Holiday', academicYearId: 'ay-2026', createdAt: nowIso },
   ];
 
   const classes: ClassSection[] = [
@@ -192,62 +217,90 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
       createdAt: nowIso,
       updatedAt: nowIso,
     },
-  ];
-
-  const enrolments: Enrolment[] = [
     {
-      id: 'cls-cs301-a__student@demo.college.edu.kh',
-      classId: 'cls-cs301-a',
-      className: 'CS301 Section A',
-      subjectName: 'Web Application Engineering',
+      id: 'cls-cs310-a',
+      code: 'CS310-A',
+      name: 'CS310 Section A',
+      subjectId: 'sub-sec',
+      subjectName: 'Cybersecurity Fundamentals',
       departmentId: 'dept-cs',
+      semesterId: 'sem-1',
+      academicYearId: 'ay-2026',
       lecturerUid: 'demo-lecturer',
+      lecturerEmail: 'lecturer@demo.college.edu.kh',
+      lecturerName: 'Prof. Vanna Keo',
       monitorUid: 'demo-monitor',
-      studentUid: 'demo-student',
-      studentEmail: 'student@demo.college.edu.kh',
-      studentName: 'Sovann Pich',
-      studentCode: 'CS-2026-014',
-      active: true,
+      monitorEmail: 'monitor@demo.college.edu.kh',
+      monitorName: 'Bopha Seng',
+      roomId: 'room-c302',
+      lateThresholdMinutes: 10,
+      archived: false,
       createdAt: nowIso,
       updatedAt: nowIso,
     },
     {
-      id: 'cls-cs301-a__maly.chhun@demo.college.edu.kh',
-      classId: 'cls-cs301-a',
-      className: 'CS301 Section A',
-      subjectName: 'Web Application Engineering',
+      id: 'cls-cs322-b',
+      code: 'CS322-B',
+      name: 'CS322 Section B',
+      subjectId: 'sub-mob',
+      subjectName: 'Mobile App Development',
       departmentId: 'dept-cs',
-      lecturerUid: 'demo-lecturer',
+      semesterId: 'sem-1',
+      academicYearId: 'ay-2026',
+      lecturerUid: 'demo-lecturer-2',
+      lecturerEmail: 'substitute@demo.college.edu.kh',
+      lecturerName: 'Prof. Rithy Nhem',
       monitorUid: 'demo-monitor',
-      studentUid: 'demo-student-2',
-      studentEmail: 'maly.chhun@demo.college.edu.kh',
-      studentName: 'Maly Chhun',
-      studentCode: 'CS-2026-015',
-      active: true,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    {
-      id: 'cls-cs304-b__student@demo.college.edu.kh',
-      classId: 'cls-cs304-b',
-      className: 'CS304 Section B',
-      subjectName: 'Database Systems',
-      departmentId: 'dept-cs',
-      lecturerUid: 'demo-lecturer',
-      monitorUid: 'demo-monitor',
-      studentUid: 'demo-student',
-      studentEmail: 'student@demo.college.edu.kh',
-      studentName: 'Sovann Pich',
-      studentCode: 'CS-2026-014',
-      active: true,
+      monitorEmail: 'monitor@demo.college.edu.kh',
+      monitorName: 'Bopha Seng',
+      roomId: 'room-a105',
+      lateThresholdMinutes: 15,
+      archived: false,
       createdAt: nowIso,
       updatedAt: nowIso,
     },
   ];
 
+  // Enrol all 14 students in CS301-A, CS304-B, CS310-A, and CS322-B
+  const enrolments: Enrolment[] = [];
+  for (const cls of classes) {
+    for (const s of studentDefs) {
+      enrolments.push({
+        id: `${cls.id}__${s.email}`,
+        classId: cls.id,
+        className: cls.name,
+        subjectName: cls.subjectName,
+        departmentId: cls.departmentId,
+        lecturerUid: cls.lecturerUid,
+        monitorUid: cls.monitorUid,
+        studentUid: s.uid,
+        studentEmail: s.email,
+        studentName: s.name,
+        studentCode: s.code,
+        active: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+  }
+
+  // Full Monday–Friday weekly timetable across 4 rooms
   const timetableEntries: TimetableEntry[] = [
-    {
-      id: 'tt-1',
+    { id: 'tt-mon-1', classId: 'cls-cs301-a', className: 'CS301 Section A', subjectName: 'Web Application Engineering', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer', lecturerName: 'Prof. Vanna Keo', roomId: 'room-a201', roomCode: 'A201', dayOfWeek: 1, startTime: '08:00', endTime: '10:00', archived: false, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'tt-mon-2', classId: 'cls-cs304-b', className: 'CS304 Section B', subjectName: 'Database Systems', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer', lecturerName: 'Prof. Vanna Keo', roomId: 'room-b104', roomCode: 'B104', dayOfWeek: 1, startTime: '13:30', endTime: '15:30', archived: false, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'tt-tue-1', classId: 'cls-cs310-a', className: 'CS310 Section A', subjectName: 'Cybersecurity Fundamentals', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer', lecturerName: 'Prof. Vanna Keo', roomId: 'room-c302', roomCode: 'C302', dayOfWeek: 2, startTime: '09:00', endTime: '11:00', archived: false, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'tt-tue-2', classId: 'cls-cs322-b', className: 'CS322 Section B', subjectName: 'Mobile App Development', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer-2', lecturerName: 'Prof. Rithy Nhem', roomId: 'room-a105', roomCode: 'A105', dayOfWeek: 2, startTime: '14:00', endTime: '16:00', archived: false, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'tt-wed-1', classId: 'cls-cs301-a', className: 'CS301 Section A', subjectName: 'Web Application Engineering', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer', lecturerName: 'Prof. Vanna Keo', roomId: 'room-a201', roomCode: 'A201', dayOfWeek: 3, startTime: '08:00', endTime: '10:00', archived: false, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'tt-wed-2', classId: 'cls-cs304-b', className: 'CS304 Section B', subjectName: 'Database Systems', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer', lecturerName: 'Prof. Vanna Keo', roomId: 'room-b104', roomCode: 'B104', dayOfWeek: 3, startTime: '13:30', endTime: '15:30', archived: false, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'tt-thu-1', classId: 'cls-cs310-a', className: 'CS310 Section A', subjectName: 'Cybersecurity Fundamentals', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer', lecturerName: 'Prof. Vanna Keo', roomId: 'room-c302', roomCode: 'C302', dayOfWeek: 4, startTime: '08:30', endTime: '10:30', archived: false, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'tt-fri-1', classId: 'cls-cs322-b', className: 'CS322 Section B', subjectName: 'Mobile App Development', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer-2', lecturerName: 'Prof. Rithy Nhem', roomId: 'room-a105', roomCode: 'A105', dayOfWeek: 5, startTime: '10:00', endTime: '12:00', archived: false, createdAt: nowIso, updatedAt: nowIso },
+    { id: 'tt-fri-2', classId: 'cls-cs301-a', className: 'CS301 Section A', subjectName: 'Web Application Engineering', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer', lecturerName: 'Prof. Vanna Keo', roomId: 'room-a201', roomCode: 'A201', dayOfWeek: 5, startTime: '14:00', endTime: '16:00', archived: false, createdAt: nowIso, updatedAt: nowIso },
+  ];
+
+  // Ensure today always has a visible scheduled class for instant demo delight
+  if (!timetableEntries.some((tt) => tt.dayOfWeek === clock.dayOfWeek && tt.classId === 'cls-cs301-a')) {
+    timetableEntries.push({
+      id: 'tt-today-live',
       classId: 'cls-cs301-a',
       className: 'CS301 Section A',
       subjectName: 'Web Application Engineering',
@@ -257,146 +310,147 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
       lecturerName: 'Prof. Vanna Keo',
       roomId: 'room-a201',
       roomCode: 'A201',
-      dayOfWeek: dow,
+      dayOfWeek: clock.dayOfWeek,
       startTime: '08:00',
       endTime: '10:00',
       archived: false,
       createdAt: nowIso,
       updatedAt: nowIso,
-    },
-    {
-      id: 'tt-2',
-      classId: 'cls-cs304-b',
-      className: 'CS304 Section B',
-      subjectName: 'Database Systems',
-      departmentId: 'dept-cs',
-      semesterId: 'sem-1',
-      lecturerUid: 'demo-lecturer',
-      lecturerName: 'Prof. Vanna Keo',
-      roomId: 'room-b104',
-      roomCode: 'B104',
-      dayOfWeek: dow,
-      startTime: '13:30',
-      endTime: '15:30',
-      archived: false,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-  ];
+    });
+  }
 
-  const rosterA = [
-    { studentUid: 'demo-student', studentEmail: 'student@demo.college.edu.kh', studentName: 'Sovann Pich', studentCode: 'CS-2026-014' },
-    { studentUid: 'demo-student-2', studentEmail: 'maly.chhun@demo.college.edu.kh', studentName: 'Maly Chhun', studentCode: 'CS-2026-015' },
-  ];
+  const fullRoster = studentDefs.map((s) => ({
+    studentUid: s.uid,
+    studentEmail: s.email,
+    studentName: s.name,
+    studentCode: s.code,
+  }));
+
+  const makeSession = (
+    id: string,
+    cls: ClassSection,
+    date: string,
+    startTime: string,
+    endTime: string,
+    roomCode: string,
+    status: AttendanceSession['status'],
+    minutesAgo: number
+  ): AttendanceSession => ({
+    id,
+    classId: cls.id,
+    className: cls.name,
+    subjectId: cls.subjectId,
+    subjectName: cls.subjectName,
+    departmentId: cls.departmentId,
+    semesterId: cls.semesterId,
+    date,
+    startTime,
+    endTime,
+    roomId: cls.roomId,
+    roomCode,
+    lecturerUid: cls.lecturerUid,
+    lecturerName: cls.lecturerName,
+    substituteUid: '',
+    substituteName: '',
+    monitorUid: cls.monitorUid,
+    status,
+    isMakeup: false,
+    lateThresholdMinutes: cls.lateThresholdMinutes,
+    roster: fullRoster,
+    openedAt: new Date(clock.epochMs - minutesAgo * 60_000).toISOString(),
+    openedAtMs: clock.epochMs - minutesAgo * 60_000,
+    ...(status === 'submitted' ? { submittedAt: nowIso, submittedByUid: cls.lecturerUid } : {}),
+    version: status === 'submitted' ? 2 : 1,
+    createdAt: new Date(clock.epochMs - minutesAgo * 60_000).toISOString(),
+    updatedAt: nowIso,
+  });
+
+  const cs301 = classes[0];
+  const cs304 = classes[1];
+  const cs310 = classes[2];
+  const cs322 = classes[3];
 
   const sessions: AttendanceSession[] = [
-    {
-      id: 'sess-demo-1',
-      classId: 'cls-cs301-a',
-      className: 'CS301 Section A',
-      subjectId: 'sub-web',
-      subjectName: 'Web Application Engineering',
-      departmentId: 'dept-cs',
-      semesterId: 'sem-1',
-      date: today,
-      startTime: '08:00',
-      endTime: '10:00',
-      roomId: 'room-a201',
-      roomCode: 'A201',
-      lecturerUid: 'demo-lecturer',
-      lecturerName: 'Prof. Vanna Keo',
-      substituteUid: '',
-      substituteName: '',
-      monitorUid: 'demo-monitor',
-      status: 'submitted',
-      isMakeup: false,
-      lateThresholdMinutes: 15,
-      roster: rosterA,
-      openedAt: nowIso,
-      openedAtMs: clock.epochMs - 3600_000,
-      submittedAt: nowIso,
-      submittedByUid: 'demo-lecturer',
-      version: 2,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    {
-      id: 'sess-demo-2',
-      classId: 'cls-cs304-b',
-      className: 'CS304 Section B',
-      subjectId: 'sub-db',
-      subjectName: 'Database Systems',
-      departmentId: 'dept-cs',
-      semesterId: 'sem-1',
-      date: today,
-      startTime: '13:30',
-      endTime: '15:30',
-      roomId: 'room-b104',
-      roomCode: 'B104',
-      lecturerUid: 'demo-lecturer',
-      lecturerName: 'Prof. Vanna Keo',
-      substituteUid: '',
-      substituteName: '',
-      monitorUid: 'demo-monitor',
-      status: 'draft',
-      isMakeup: false,
-      lateThresholdMinutes: 10,
-      roster: [rosterA[0]],
-      openedAt: nowIso,
-      openedAtMs: clock.epochMs,
-      version: 1,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
+    // 1 LIVE open session today (9 checked in via QR, 5 unmarked)
+    makeSession('sess-live-today', cs301, today, '08:00', '10:00', 'A201', 'open', 8),
+    // 5 historical submitted sessions across the past 2 weeks
+    makeSession('sess-hist-1', cs304, shiftDateString(today, -1), '13:30', '15:30', 'B104', 'submitted', 1500),
+    makeSession('sess-hist-2', cs310, shiftDateString(today, -3), '09:00', '11:00', 'C302', 'submitted', 4300),
+    makeSession('sess-hist-3', cs301, shiftDateString(today, -5), '08:00', '10:00', 'A201', 'submitted', 7200),
+    makeSession('sess-hist-4', cs304, shiftDateString(today, -8), '13:30', '15:30', 'B104', 'submitted', 11500),
+    makeSession('sess-hist-5', cs322, shiftDateString(today, -10), '10:00', '12:00', 'A105', 'submitted', 14400),
   ];
 
-  const records: AttendanceRecord[] = [
-    {
-      id: 'sess-demo-1__student@demo.college.edu.kh',
-      sessionId: 'sess-demo-1',
-      classId: 'cls-cs301-a',
-      className: 'CS301 Section A',
-      subjectId: 'sub-web',
-      subjectName: 'Web Application Engineering',
-      departmentId: 'dept-cs',
-      date: today,
-      lecturerUid: 'demo-lecturer',
+  const records: AttendanceRecord[] = [];
+  const pushRecord = (
+    sess: AttendanceSession,
+    studentIdx: number,
+    status: AttendanceStatus,
+    method: AttendanceRecord['method'],
+    minutesAgo = 2,
+    correctionReason = ''
+  ) => {
+    const s = studentDefs[studentIdx];
+    const ts = new Date(clock.epochMs - minutesAgo * 60_000).toISOString();
+    records.push({
+      id: `${sess.id}__${s.email}`,
+      sessionId: sess.id,
+      classId: sess.classId,
+      className: sess.className,
+      subjectId: sess.subjectId,
+      subjectName: sess.subjectName,
+      departmentId: sess.departmentId,
+      date: sess.date,
+      lecturerUid: sess.lecturerUid,
       substituteUid: '',
-      monitorUid: 'demo-monitor',
-      studentUid: 'demo-student',
-      studentEmail: 'student@demo.college.edu.kh',
-      studentName: 'Sovann Pich',
-      studentCode: 'CS-2026-014',
-      status: 'present',
-      method: 'qr',
-      checkedInAt: nowIso,
-      markedByUid: 'demo-student',
+      monitorUid: sess.monitorUid,
+      studentUid: s.uid,
+      studentEmail: s.email,
+      studentName: s.name,
+      studentCode: s.code,
+      status,
+      method,
+      checkedInAt: method === 'qr' ? ts : '',
+      markedByUid: method === 'qr' ? s.uid : sess.lecturerUid,
+      correctionReason,
       version: 1,
-      updatedAt: nowIso,
-    },
-    {
-      id: 'sess-demo-1__maly.chhun@demo.college.edu.kh',
-      sessionId: 'sess-demo-1',
-      classId: 'cls-cs301-a',
-      className: 'CS301 Section A',
-      subjectId: 'sub-web',
-      subjectName: 'Web Application Engineering',
-      departmentId: 'dept-cs',
-      date: today,
-      lecturerUid: 'demo-lecturer',
-      substituteUid: '',
-      monitorUid: 'demo-monitor',
-      studentUid: 'demo-student-2',
-      studentEmail: 'maly.chhun@demo.college.edu.kh',
-      studentName: 'Maly Chhun',
-      studentCode: 'CS-2026-015',
-      status: 'absent',
-      method: 'manual',
-      markedByUid: 'demo-lecturer',
-      version: 1,
-      updatedAt: nowIso,
-    },
+      updatedAt: ts,
+    });
+  };
+
+  // LIVE open session today: 9 students checked in via QR (7 Present, 2 Late), 5 unmarked
+  const liveStatuses: Array<[number, AttendanceStatus, number]> = [
+    [0, 'present', 7],
+    [1, 'present', 6],
+    [2, 'late', 2],
+    [3, 'present', 6],
+    [4, 'present', 5],
+    [5, 'present', 4],
+    [6, 'late', 1],
+    [7, 'present', 3],
+    [8, 'present', 3],
   ];
+  for (const [idx, st, mins] of liveStatuses) {
+    pushRecord(sessions[0], idx, st, 'qr', mins);
+  }
+
+  // Historical submitted sessions — engineered so 2 students (Maly #2, Vireak #11) fall below 80%,
+  // and Sovann (#1) has varied subject rates with real Miss Buffer callouts!
+  const histPatterns: Record<string, AttendanceStatus[]> = {
+    'sess-hist-1': ['present', 'present', 'absent', 'present', 'present', 'late', 'present', 'present', 'present', 'leave', 'present', 'absent', 'present', 'present'],
+    'sess-hist-2': ['present', 'absent', 'absent', 'present', 'late', 'present', 'present', 'present', 'absent', 'present', 'present', 'absent', 'present', 'present'],
+    'sess-hist-3': ['present', 'present', 'present', 'present', 'present', 'present', 'late', 'present', 'present', 'present', 'present', 'absent', 'present', 'late'],
+    'sess-hist-4': ['present', 'present', 'absent', 'present', 'present', 'present', 'present', 'absent', 'present', 'present', 'late', 'present', 'present', 'present'],
+    'sess-hist-5': ['present', 'present', 'absent', 'late', 'present', 'present', 'present', 'present', 'present', 'present', 'present', 'absent', 'leave', 'present'],
+  };
+
+  for (const sess of sessions.slice(1)) {
+    const pattern = histPatterns[sess.id] ?? [];
+    for (let i = 0; i < studentDefs.length; i++) {
+      const st = pattern[i] ?? 'present';
+      pushRecord(sess, i, st, st === 'leave' ? 'leave' : i % 3 === 0 ? 'qr' : 'manual', 120);
+    }
+  }
 
   const leaveRequests: LeaveRequest[] = [
     {
@@ -417,21 +471,77 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
       createdAt: nowIso,
       updatedAt: nowIso,
     },
+    {
+      id: 'lr-demo-2',
+      studentUid: 'demo-student-9',
+      studentEmail: 'rith.kim@demo.college.edu.kh',
+      studentName: 'Rith Kim',
+      studentCode: 'CS-2026-022',
+      classId: 'cls-cs304-b',
+      className: 'CS304 Section B',
+      departmentId: 'dept-cs',
+      lecturerUid: 'demo-lecturer',
+      type: 'permission',
+      fromDate: shiftDateString(today, -1),
+      toDate: shiftDateString(today, -1),
+      reason: 'Representing the CS department at the National Hackathon briefing.',
+      status: 'approved',
+      reviewerUid: 'demo-lecturer',
+      reviewerName: 'Prof. Vanna Keo',
+      reviewerRole: 'lecturer',
+      reviewerComment: 'Approved — confirmed with HoD office.',
+      reviewedAt: shiftDateString(today, -1) + 'T09:00:00+07:00',
+      createdAt: shiftDateString(today, -2) + 'T16:20:00+07:00',
+      updatedAt: shiftDateString(today, -1) + 'T09:00:00+07:00',
+    },
+    {
+      id: 'lr-demo-3',
+      studentUid: 'demo-student-11',
+      studentEmail: 'vireak.meas@demo.college.edu.kh',
+      studentName: 'Vireak Meas',
+      studentCode: 'CS-2026-024',
+      classId: 'cls-cs310-a',
+      className: 'CS310 Section A',
+      departmentId: 'dept-cs',
+      lecturerUid: 'demo-lecturer',
+      type: 'leave',
+      fromDate: shiftDateString(today, -3),
+      toDate: shiftDateString(today, -3),
+      reason: 'Overslept after late shift',
+      status: 'rejected',
+      reviewerUid: 'demo-hod',
+      reviewerName: 'Dr. Dara Meas',
+      reviewerRole: 'hod',
+      reviewerComment: 'Please submit documentation for excused absences.',
+      reviewedAt: shiftDateString(today, -2) + 'T11:10:00+07:00',
+      createdAt: shiftDateString(today, -3) + 'T10:15:00+07:00',
+      updatedAt: shiftDateString(today, -2) + 'T11:10:00+07:00',
+    },
   ];
 
   const notifications: AppNotification[] = [
     {
       id: 'notif-demo-1',
       recipientUid: 'demo-lecturer',
-      title: 'Unsubmitted session reminder',
-      body: 'CS304 Section B has a draft session awaiting confirmation.',
-      kind: 'session_reminder',
+      title: 'Pending leave request',
+      body: 'Sovann Pich requested Leave for CS304 Section B today.',
+      kind: 'leave_status',
       read: false,
-      linkTab: 'attendance',
+      linkTab: 'leave',
       createdAt: nowIso,
     },
     {
       id: 'notif-demo-2',
+      recipientUid: 'demo-lecturer',
+      title: 'Low attendance alert',
+      body: '2 students (Maly Chhun, Vireak Meas) are below the 80% threshold.',
+      kind: 'low_attendance',
+      read: false,
+      linkTab: 'students',
+      createdAt: new Date(clock.epochMs - 3600_000).toISOString(),
+    },
+    {
+      id: 'notif-demo-3',
       recipientUid: 'demo-student',
       title: 'Check-in confirmed',
       body: 'Your QR check-in for CS301 Section A was recorded as Present.',
@@ -450,11 +560,50 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
       actorRole: 'lecturer',
       action: 'SUBMIT_SESSION',
       targetCollection: 'sessions',
-      targetId: 'sess-demo-1',
+      targetId: 'sess-hist-1',
       oldValue: 'open',
       newValue: 'submitted',
-      reason: 'Demo sandbox initial record',
-      createdAt: nowIso,
+      reason: 'Completed roll call for CS304 Section B',
+      createdAt: shiftDateString(today, -1) + 'T15:35:00+07:00',
+    },
+    {
+      id: 'audit-demo-2',
+      actorUid: 'demo-lecturer',
+      actorEmail: 'lecturer@demo.college.edu.kh',
+      actorRole: 'lecturer',
+      action: 'APPROVE_LEAVE',
+      targetCollection: 'leaveRequests',
+      targetId: 'lr-demo-2',
+      oldValue: 'pending',
+      newValue: 'approved',
+      reason: 'Confirmed hackathon representation with HoD office',
+      createdAt: shiftDateString(today, -1) + 'T09:00:00+07:00',
+    },
+    {
+      id: 'audit-demo-3',
+      actorUid: 'demo-hod',
+      actorEmail: 'hod.cs@demo.college.edu.kh',
+      actorRole: 'hod',
+      action: 'REJECT_LEAVE',
+      targetCollection: 'leaveRequests',
+      targetId: 'lr-demo-3',
+      oldValue: 'pending',
+      newValue: 'rejected',
+      reason: 'Missing supporting documentation',
+      createdAt: shiftDateString(today, -2) + 'T11:10:00+07:00',
+    },
+    {
+      id: 'audit-demo-4',
+      actorUid: 'demo-admin',
+      actorEmail: 'admin@demo.college.edu.kh',
+      actorRole: 'admin',
+      action: 'UPSERT_USER_INVITE',
+      targetCollection: 'invites',
+      targetId: 'new.student@demo.college.edu.kh',
+      oldValue: '',
+      newValue: '{"role":"student","departmentId":"dept-cs"}',
+      reason: 'New transfer student onboarding',
+      createdAt: shiftDateString(today, -4) + 'T14:00:00+07:00',
     },
   ];
 
@@ -470,7 +619,7 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
 
   return {
     users,
-    invites: [],
+    invites,
     departments,
     subjects,
     academicYears,

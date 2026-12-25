@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BarChart3, CheckCircle2, Clock, Download, FileText, RotateCcw, Search, XCircle } from 'lucide-react';
+import { BarChart3, CheckCircle2, Clock, Download, FileText, Printer, RotateCcw, Search, XCircle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -17,6 +17,7 @@ import {
   StatusBadge,
   useToast,
 } from '../components/ui/DesignSystem';
+import { AttendanceTrendChart } from '../components/dashboard/AttendanceTrendChart';
 
 const PAGE_SIZE = 15;
 
@@ -121,7 +122,15 @@ export const ReportsView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <BentoCard variant="hero" className="p-4 sm:p-5 space-y-4">
+      <div className="print-only space-y-1 pb-3 border-b border-ink/20">
+        <h1 className="text-[20px] font-bold">{t.appName} — {t.reports.title}</h1>
+        <p className="text-[12px]">
+          {t.extras.printedAt}: {serverTime.date} {serverTime.hm} · {filtered.length} {t.extras.recordsLabel} ·{' '}
+          {t.reports.attendanceRate}: {summary.rate !== null ? `${summary.rate}%` : '—'}
+        </p>
+      </div>
+
+      <BentoCard variant="hero" className="no-print p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-[20px] font-extrabold">{t.reports.title}</h2>
@@ -134,6 +143,10 @@ export const ReportsView: React.FC = () => {
                 <span>{t.common.clearFilters}</span>
               </Button>
             )}
+            <Button variant="secondary" size="sm" onClick={() => window.print()}>
+              <Printer className="w-4 h-4" />
+              <span>{t.extras.printSheet}</span>
+            </Button>
             <Button onClick={() => void handleExportCsv()} disabled={exporting || filtered.length === 0}>
               <Download className="w-4 h-4" />
               <span className="tabular-nums">
@@ -259,6 +272,14 @@ export const ReportsView: React.FC = () => {
             </p>
           </BentoCard>
         </div>
+      </div>
+
+      <div className="no-print">
+        <AttendanceTrendChart
+          sessions={classId === 'all' ? data.sessions : data.sessions.filter((s) => s.classId === classId)}
+          records={filtered}
+          maxBars={7}
+        />
       </div>
 
       {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}

@@ -3,6 +3,7 @@ import { CheckCircle2, Clock, Copy, Radio, RefreshCw, X } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import type { AttendanceRecord, AttendanceSession } from '../../types/models';
 import {
+  AvatarChip,
   BentoCard,
   Button,
   RingGauge,
@@ -14,13 +15,14 @@ import {
 export const LiveQrProjectorModal: React.FC<{
   open: boolean;
   session: AttendanceSession | null;
-  qrDataUrl: string;
+  qrDataUrl: string | null;
   qrSecondsLeft: number;
   qrCheckedInCount: number;
   rosterCount: number;
   rollStripEntries: RollStripEntry[];
   recentCheckIns: AttendanceRecord[];
   liveSyncActive: boolean;
+  autoRefreshing?: boolean;
   busy: boolean;
   onClose: () => void;
   onCopyPayload: () => void;
@@ -36,6 +38,7 @@ export const LiveQrProjectorModal: React.FC<{
   rollStripEntries,
   recentCheckIns,
   liveSyncActive,
+  autoRefreshing = false,
   busy,
   onClose,
   onCopyPayload,
@@ -57,13 +60,13 @@ export const LiveQrProjectorModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-bar-bg text-bar-ink flex flex-col overflow-y-auto rc-animate-confirm"
+      className="no-print fixed inset-0 z-50 bg-bar-bg text-bar-ink flex flex-col overflow-y-auto rc-animate-confirm"
       role="dialog"
       aria-modal="true"
       aria-label={t.attendance.projectorTitle}
     >
       {/* Top Projector Bar */}
-      <header className="px-5 sm:px-8 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+      <header className="rc-hero-glow px-5 sm:px-8 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-0.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <StatusBadge status="live" />
@@ -71,6 +74,12 @@ export const LiveQrProjectorModal: React.FC<{
               <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-lime">
                 <Radio className="w-3.5 h-3.5" aria-hidden="true" />
                 {t.attendance.liveSyncActive}
+              </span>
+            )}
+            {autoRefreshing && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/20 text-[12px] font-semibold text-bar-ink">
+                <RefreshCw className="w-3 h-3 animate-spin" aria-hidden="true" />
+                {t.extras.autoRefreshing}
               </span>
             )}
           </div>
@@ -163,6 +172,7 @@ export const LiveQrProjectorModal: React.FC<{
                     className="px-3.5 py-2.5 rounded-[12px] bg-white/10 border border-white/10 flex items-center justify-between gap-3 rc-animate-confirm"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
+                      <AvatarChip name={rec.studentName} seed={rec.studentEmail} size="sm" />
                       {rec.status === 'late' ? (
                         <Clock className="w-4 h-4 text-late shrink-0" />
                       ) : (

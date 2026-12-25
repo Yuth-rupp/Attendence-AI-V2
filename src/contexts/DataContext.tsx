@@ -1,7 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
-import { fetchServerTime, formatLocalPhnomPenhNow, type ServerTimeInfo } from '../lib/api';
-import { DEFAULT_SETTINGS, loadRoleScopedData } from '../lib/firestoreService';
+import {
+  formatLocalPhnomPenhNow,
+  getAuthoritativeNow,
+  syncServerTime,
+  type ServerTimeInfo,
+} from '../lib/api';
+import {
+  DEFAULT_SETTINGS,
+  loadRoleScopedData,
+  loadScopedCollections,
+} from '../lib/firestoreService';
 import type {
   AcademicYear,
   AppNotification,
@@ -42,6 +51,8 @@ export interface AppDataState {
   settings: SystemSettings;
 }
 
+export type DataScopeKey = keyof AppDataState;
+
 const EMPTY_DATA: AppDataState = {
   users: [],
   invites: [],
@@ -68,6 +79,8 @@ interface DataContextValue {
   error: string | null;
   serverTime: ServerTimeInfo;
   refresh: () => Promise<void>;
+  refreshScope: (keys: DataScopeKey[]) => Promise<void>;
+  patchLiveData: (updater: (prev: AppDataState) => AppDataState) => void;
   mutateDemo: (updater: (prev: AppDataState) => AppDataState) => void;
 }
 
@@ -80,18 +93,22 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [error, setError] = useState<string | null>(null);
   const [serverTime, setServerTime] = useState<ServerTimeInfo>(() => formatLocalPhnomPenhNow());
 
-  // Keep server-authoritative Asia/Phnom_Penh clock synchronized
+  // Sync server-clock offset once on boot and every 5 minutes; tick UI clock synchronously every 30s
   useEffect(() => {
     let active = true;
     const syncClock = async () => {
-      const t = await fetchServerTime();
+      const t = await syncServerTime(true);
       if (active) setServerTime(t);
     };
     void syncClock();
-    const timer = window.setInterval(() => void syncClock(), 60_000);
+    const syncTimer = window.setInterval(() => void syncClock(), 5 * 60_000);
+    const uiTickTimer = window.setInterval(() => {
+      if (active) setServerTime(getAuthoritativeNow());
+    }, 30_000);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      window.clearInterval(syncTimer);
+      window.clearInterval(uiTickTimer);
     };
   }, []);
 
@@ -108,6 +125,30 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLoading(false);
     }
   }, [accessState, isDemoMode, profile]);
+
+  const refreshScope = useCallback(
+    async (keys: DataScopeKey[]) => {
+      if (isDemoMode || !profile || accessState !== 'authorized' || keys.length === 0) return;
+      try {
+        const partial = await loadScopedCollections(profile, keys);
+        setLiveData((prev) => ({ ...prev, ...partial }));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to refresh updated records.');
+      }
+    },
+    [accessState, isDemoMode, profile]
+  );
+
+  const patchLiveData = useCallback(
+    (updater: (prev: AppDataState) => AppDataState) => {
+      if (isDemoMode) {
+        setDemoStore((prev) => (prev ? updater(prev) : prev));
+        return;
+      }
+      setLiveData((prev) => updater(prev));
+    },
+    [isDemoMode, setDemoStore]
+  );
 
   useEffect(() => {
     if (accessState === 'authorized' && profile && !isDemoMode) {
@@ -206,6 +247,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         error: isDemoMode ? null : error,
         serverTime,
         refresh,
+        refreshScope,
+        patchLiveData,
         mutateDemo,
       }}
     >

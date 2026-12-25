@@ -11,6 +11,7 @@ import {
 } from '../lib/firestoreService';
 import type { LeaveRequest, LeaveRequestType } from '../types/models';
 import {
+  AvatarChip,
   BentoCard,
   Button,
   EmptyState,
@@ -31,7 +32,7 @@ type LeaveFilter = 'all' | 'pending' | 'approved' | 'rejected';
 
 export const LeaveView: React.FC = () => {
   const { profile, isDemoMode } = useAuth();
-  const { data, loading, error, refresh, mutateDemo, serverTime } = useData();
+  const { data, loading, error, refresh, refreshScope, mutateDemo, serverTime } = useData();
   const { t } = useLanguage();
   const { pushToast } = useToast();
 
@@ -137,7 +138,7 @@ export const LeaveView: React.FC = () => {
             linkTab: 'leave',
           });
         }
-        await refresh();
+        await refreshScope(['leaveRequests', 'notifications']);
       }
       setNewOpen(false);
       setForm({ classId: '', type: 'leave', fromDate: serverTime.date, toDate: serverTime.date, reason: '' });
@@ -267,7 +268,7 @@ export const LeaveView: React.FC = () => {
           linkTab: 'leave',
         });
 
-        await refresh();
+        await refreshScope(['leaveRequests', 'records', 'notifications']);
       }
 
       pushToast({
@@ -344,19 +345,22 @@ export const LeaveView: React.FC = () => {
                 className="p-4 rounded-[16px] border border-line bg-surface space-y-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-[16px] text-ink">{req.studentName}</span>
-                      {req.studentCode && (
-                        <span className="text-[14px] text-ink-muted tabular-nums">({req.studentCode})</span>
-                      )}
-                      <span className="px-2.5 py-0.5 rounded-full bg-violet-soft text-violet-ink text-[13px] font-bold">
-                        {req.type === 'leave' ? t.leave.typeLeave : t.leave.typePermission}
-                      </span>
+                  <div className="flex items-start gap-3 min-w-0">
+                    <AvatarChip name={req.studentName} seed={req.studentEmail} size="md" />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-[16px] text-ink">{req.studentName}</span>
+                        {req.studentCode && (
+                          <span className="text-[14px] text-ink-muted tabular-nums">({req.studentCode})</span>
+                        )}
+                        <span className="px-2.5 py-0.5 rounded-full bg-violet-soft text-violet-ink text-[13px] font-bold">
+                          {req.type === 'leave' ? t.leave.typeLeave : t.leave.typePermission}
+                        </span>
+                      </div>
+                      <p className="text-[14px] text-ink-muted tabular-nums mt-0.5">
+                        {req.className} · {req.fromDate} {t.common.to} {req.toDate}
+                      </p>
                     </div>
-                    <p className="text-[14px] text-ink-muted tabular-nums mt-0.5">
-                      {req.className} · {req.fromDate} {t.common.to} {req.toDate}
-                    </p>
                   </div>
                   <StatusBadge status={req.status} />
                 </div>

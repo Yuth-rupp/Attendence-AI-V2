@@ -3,7 +3,7 @@ import { AlertCircle, FileSpreadsheet, Upload } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { useLanguage } from '../../contexts/LanguageContext';
-import { previewStudentCsv, type CsvPreviewResult } from '../../lib/api';
+import { getAuthoritativeNow, previewStudentCsv, runInBatches, type CsvPreviewResult } from '../../lib/api';
 import { saveInvite, upsertEnrolment } from '../../lib/firestoreService';
 import { BentoCard, Button, Textarea, useToast } from '../ui/DesignSystem';
 
@@ -11,7 +11,7 @@ export const CsvImportPanel: React.FC<{
   onError: (msg: string | null) => void;
 }> = ({ onError }) => {
   const { profile, isDemoMode } = useAuth();
-  const { data, refresh, mutateDemo, serverTime } = useData();
+  const { data, refreshScope, mutateDemo, serverTime } = useData();
   const { t } = useLanguage();
   const { pushToast } = useToast();
 
@@ -59,81 +59,101 @@ export const CsvImportPanel: React.FC<{
     if (!csvPreview || csvPreview.validRows.length === 0) return;
     onError(null);
     setBusy(true);
+    const clock = getAuthoritativeNow();
     try {
-      let imported = 0;
-      for (const row of csvPreview.validRows) {
-        const dept = data.departments.find((d) => d.code.toLowerCase() === row.departmentCode.toLowerCase());
-        const cls = data.classes.find((c) => c.code.toLowerCase() === row.classCode.toLowerCase());
-        if (isDemoMode) {
-          mutateDemo((prev) => ({
-            ...prev,
-            invites: [
+      if (isDemoMode) {
+        mutateDemo((prev) => {
+          const nextInvites = [...prev.invites];
+          const nextEnrolments = [...prev.enrolments];
+          for (const row of csvPreview.validRows) {
+            const dept = data.departments.find((d) => d.code.toLowerCase() === row.departmentCode.toLowerCase());
+            const cls = data.classes.find((c) => c.code.toLowerCase() === row.classCode.toLowerCase());
+            const invIdx = nextInvites.findIndex((i) => i.email === row.email);
+            const invObj = {
+              id: row.email,
+              email: row.email,
+              name: row.name,
+              role: 'student' as const,
+              departmentId: dept?.id ?? cls?.departmentId ?? '',
+              studentCode: row.studentCode,
+              active: true,
+              linkedUid: '',
+              createdByUid: profile.uid,
+              createdAt: serverTime.iso,
+              updatedAt: serverTime.iso,
+            };
+            if (invIdx >= 0) nextInvites[invIdx] = invObj;
+            else nextInvites.unshift(invObj);
+
+            if (cls) {
+              const enId = `${cls.id}__${row.email}`;
+              const enIdx = nextEnrolments.findIndex((en) => en.id === enId);
+              const enObj = {
+                id: enId,
+                classId: cls.id,
+                className: cls.name,
+                subjectName: cls.subjectName,
+                departmentId: cls.departmentId,
+                lecturerUid: cls.lecturerUid,
+                monitorUid: cls.monitorUid,
+                studentUid: '',
+                studentEmail: row.email,
+                studentName: row.name,
+                studentCode: row.studentCode,
+                active: true,
+                createdAt: serverTime.iso,
+                updatedAt: serverTime.iso,
+              };
+              if (enIdx >= 0) nextEnrolments[enIdx] = enObj;
+              else nextEnrolments.unshift(enObj);
+            }
+          }
+          return { ...prev, invites: nextInvites, enrolments: nextEnrolments };
+        });
+      } else {
+        await runInBatches(
+          csvPreview.validRows,
+          async (row) => {
+            const dept = data.departments.find((d) => d.code.toLowerCase() === row.departmentCode.toLowerCase());
+            const cls = data.classes.find((c) => c.code.toLowerCase() === row.classCode.toLowerCase());
+            await saveInvite(
+              profile,
               {
-                id: row.email,
                 email: row.email,
                 name: row.name,
                 role: 'student',
                 departmentId: dept?.id ?? cls?.departmentId ?? '',
                 studentCode: row.studentCode,
                 active: true,
-                linkedUid: '',
-                createdByUid: profile.uid,
-                createdAt: serverTime.iso,
-                updatedAt: serverTime.iso,
               },
-              ...prev.invites.filter((i) => i.email !== row.email),
-            ],
-            enrolments: cls
-              ? [
-                  {
-                    id: `${cls.id}__${row.email}`,
-                    classId: cls.id,
-                    className: cls.name,
-                    subjectName: cls.subjectName,
-                    departmentId: cls.departmentId,
-                    lecturerUid: cls.lecturerUid,
-                    monitorUid: cls.monitorUid,
-                    studentUid: '',
-                    studentEmail: row.email,
-                    studentName: row.name,
-                    studentCode: row.studentCode,
-                    active: true,
-                    createdAt: serverTime.iso,
-                    updatedAt: serverTime.iso,
-                  },
-                  ...prev.enrolments.filter((en) => en.id !== `${cls.id}__${row.email}`),
-                ]
-              : prev.enrolments,
-          }));
-        } else {
-          await saveInvite(profile, {
-            email: row.email,
-            name: row.name,
-            role: 'student',
-            departmentId: dept?.id ?? cls?.departmentId ?? '',
-            studentCode: row.studentCode,
-            active: true,
-          });
-          if (cls) {
-            const linked = data.users.find((u) => u.email.toLowerCase() === row.email);
-            await upsertEnrolment(profile, {
-              classId: cls.id,
-              className: cls.name,
-              subjectName: cls.subjectName,
-              departmentId: cls.departmentId,
-              lecturerUid: cls.lecturerUid,
-              monitorUid: cls.monitorUid,
-              studentUid: linked?.uid ?? '',
-              studentEmail: row.email,
-              studentName: row.name,
-              studentCode: row.studentCode,
-              active: true,
-            });
-          }
-        }
-        imported++;
+              clock
+            );
+            if (cls) {
+              const linked = data.users.find((u) => u.email.toLowerCase() === row.email);
+              await upsertEnrolment(
+                profile,
+                {
+                  classId: cls.id,
+                  className: cls.name,
+                  subjectName: cls.subjectName,
+                  departmentId: cls.departmentId,
+                  lecturerUid: cls.lecturerUid,
+                  monitorUid: cls.monitorUid,
+                  studentUid: linked?.uid ?? '',
+                  studentEmail: row.email,
+                  studentName: row.name,
+                  studentCode: row.studentCode,
+                  active: true,
+                },
+                clock
+              );
+            }
+          },
+          8
+        );
+        await refreshScope(['invites', 'enrolments']);
       }
-      if (!isDemoMode) await refresh();
+      const imported = csvPreview.validRows.length;
       setCsvPreview(null);
       pushToast({
         message: t.admin.csvImportedSuccess.replace('{count}', String(imported)),

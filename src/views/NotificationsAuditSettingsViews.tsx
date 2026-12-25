@@ -20,36 +20,32 @@ import {
 
 export const NotificationsView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNavigate }) => {
   const { isDemoMode } = useAuth();
-  const { data, loading, error, refresh, mutateDemo } = useData();
+  const { data, loading, error, refresh, patchLiveData } = useData();
   const { t } = useLanguage();
   const [markingAll, setMarkingAll] = useState(false);
 
   const unreadList = useMemo(() => data.notifications.filter((n) => !n.read), [data.notifications]);
 
   const handleMarkRead = async (id: string) => {
-    if (isDemoMode) {
-      mutateDemo((p) => ({
-        ...p,
-        notifications: p.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
-      }));
-      return;
+    patchLiveData((p) => ({
+      ...p,
+      notifications: p.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+    }));
+    if (!isDemoMode) {
+      await markNotificationRead(id);
     }
-    await markNotificationRead(id);
-    await refresh();
   };
 
   const handleMarkAllRead = async () => {
     if (unreadList.length === 0) return;
     setMarkingAll(true);
     try {
-      if (isDemoMode) {
-        mutateDemo((p) => ({
-          ...p,
-          notifications: p.notifications.map((n) => ({ ...n, read: true })),
-        }));
-      } else {
+      patchLiveData((p) => ({
+        ...p,
+        notifications: p.notifications.map((n) => ({ ...n, read: true })),
+      }));
+      if (!isDemoMode) {
         await Promise.all(unreadList.map((n) => markNotificationRead(n.id)));
-        await refresh();
       }
     } finally {
       setMarkingAll(false);
@@ -227,7 +223,7 @@ export const AuditLogView: React.FC = () => {
 
 export const SettingsView: React.FC = () => {
   const { profile, isDemoMode, updateOwnPreferences } = useAuth();
-  const { data, refresh, mutateDemo, serverTime } = useData();
+  const { data, refreshScope, mutateDemo, serverTime } = useData();
   const { lang, setLang, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const { pushToast } = useToast();
@@ -277,7 +273,7 @@ export const SettingsView: React.FC = () => {
         mutateDemo((p) => ({ ...p, settings: nextSettings }));
       } else {
         await saveSystemSettings(profile, nextSettings, data.settings);
-        await refresh();
+        await refreshScope(['settings', 'auditLogs']);
       }
       pushToast({ message: t.settings.policySaved, tone: 'success' });
     } catch (err) {

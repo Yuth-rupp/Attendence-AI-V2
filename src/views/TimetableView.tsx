@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Archive, Calendar, Clock, DoorOpen, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -7,28 +7,28 @@ import { validateTimetableClashApi } from '../lib/api';
 import { createSimpleDoc, deleteSimpleDoc, updateSimpleDoc } from '../lib/firestoreService';
 import type { Semester, TimetableEntry } from '../types/models';
 import {
-  BentoCard,
   Button,
   ConfirmDialog,
-  EmptyState,
   ErrorBanner,
   Input,
   LoadingSkeleton,
   Modal,
   SegmentedControl,
   Select,
-  StatusBadge,
   useToast,
 } from '../components/ui/DesignSystem';
-
-type DayNum = 1 | 2 | 3 | 4 | 5 | 6 | 7;
-const DAY_NUMS: DayNum[] = [1, 2, 3, 4, 5, 6, 7];
+import { DAY_NUMS, type DayNum, WeeklyGrid } from '../components/timetable/WeeklyGrid';
+import {
+  HolidaysPanel,
+  RoomsPanel,
+  TermsPanel,
+} from '../components/timetable/AcademicCalendarPanels';
 
 type SubTab = 'schedule' | 'terms' | 'rooms' | 'holidays';
 
 export const TimetableView: React.FC = () => {
   const { profile, isDemoMode } = useAuth();
-  const { data, loading, error, refresh, mutateDemo, serverTime } = useData();
+  const { data, loading, error, refresh, refreshScope, mutateDemo, serverTime } = useData();
   const { t } = useLanguage();
   const { pushToast } = useToast();
 
@@ -41,7 +41,6 @@ export const TimetableView: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Timetable modal
   const [slotOpen, setSlotOpen] = useState(false);
   const [slotForm, setSlotForm] = useState({
     classId: '',
@@ -51,7 +50,6 @@ export const TimetableView: React.FC = () => {
     endTime: '10:00',
   });
 
-  // Academic Year / Semester modals
   const [yearOpen, setYearOpen] = useState(false);
   const [yearForm, setYearForm] = useState({ name: '2025-2026', startDate: '2025-10-01', endDate: '2026-08-31' });
   const [semOpen, setSemOpen] = useState(false);
@@ -63,11 +61,9 @@ export const TimetableView: React.FC = () => {
   });
   const [archiveTarget, setArchiveTarget] = useState<Semester | null>(null);
 
-  // Room modal
   const [roomOpen, setRoomOpen] = useState(false);
   const [roomForm, setRoomForm] = useState({ code: '', name: '', building: '', capacity: '40' });
 
-  // Holiday modal
   const [holOpen, setHolOpen] = useState(false);
   const [holForm, setHolForm] = useState({ date: serverTime.date, name: '', description: '' });
 
@@ -92,10 +88,6 @@ export const TimetableView: React.FC = () => {
 
   if (!profile) return null;
 
-  const clearFeedback = () => {
-    setActionError(null);
-  };
-
   const tabOptions = [
     { value: 'schedule' as SubTab, label: t.timetable.weeklyTab },
     { value: 'holidays' as SubTab, label: t.timetable.holidaysTab, count: data.holidays.length },
@@ -109,7 +101,7 @@ export const TimetableView: React.FC = () => {
 
   const handleAddSlot = async (e: React.FormEvent) => {
     e.preventDefault();
-    clearFeedback();
+    setActionError(null);
     const cls = data.classes.find((c) => c.id === slotForm.classId);
     const room = data.rooms.find((r) => r.id === slotForm.roomId);
     if (!cls || !room) {
@@ -129,7 +121,6 @@ export const TimetableView: React.FC = () => {
 
     setBusy(true);
     try {
-      // Check clashes via Express API (or local mirror in isolated demo mode)
       if (isDemoMode) {
         const toMin = (s: string) => {
           const [h, m] = s.split(':').map(Number);
@@ -227,7 +218,7 @@ export const TimetableView: React.FC = () => {
           },
           'CREATE_TIMETABLE_SLOT'
         );
-        await refresh();
+        await refreshScope(['timetableEntries']);
       }
       setSlotOpen(false);
       pushToast({
@@ -245,7 +236,7 @@ export const TimetableView: React.FC = () => {
 
   const handleArchiveSemester = async () => {
     if (!archiveTarget) return;
-    clearFeedback();
+    setActionError(null);
     setBusy(true);
     try {
       if (isDemoMode) {
@@ -268,14 +259,13 @@ export const TimetableView: React.FC = () => {
           { archived: true, active: false, archivedAt: serverTime.iso },
           'ARCHIVE_SEMESTER'
         );
-        // Archive associated classes & timetable entries without deleting attendance history
         for (const c of data.classes.filter((x) => x.semesterId === archiveTarget.id && !x.archived)) {
           await updateSimpleDoc(profile, 'classes', c.id, 'archived=false', { archived: true }, 'ARCHIVE_CLASS');
         }
         for (const tt of data.timetableEntries.filter((x) => x.semesterId === archiveTarget.id && !x.archived)) {
           await updateSimpleDoc(profile, 'timetableEntries', tt.id, 'archived=false', { archived: true }, 'ARCHIVE_TIMETABLE');
         }
-        await refresh();
+        await refreshScope(['semesters', 'classes', 'timetableEntries']);
       }
       pushToast({
         message: t.timetable.archiveSuccess.replace('{name}', archiveTarget.name),
@@ -288,35 +278,6 @@ export const TimetableView: React.FC = () => {
       setBusy(false);
     }
   };
-
-  const renderSlotCard = (slot: TimetableEntry, isToday: boolean) => (
-    <div
-      key={slot.id}
-      className={`p-3.5 rounded-[14px] border space-y-1.5 transition-colors ${
-        isToday
-          ? 'bg-violet-soft/60 border-violet/25'
-          : 'bg-surface-subtle border-line'
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-[14px] font-bold text-violet-ink tabular-nums">
-          <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          {slot.startTime} – {slot.endTime}
-        </span>
-        <span className="text-[13px] font-semibold px-2.5 py-0.5 rounded-full bg-surface border border-line text-ink">
-          {t.common.room} {slot.roomCode}
-        </span>
-      </div>
-      <p className="font-bold text-[15px] text-ink">{slot.className}</p>
-      <p className="text-[14px] text-ink-muted">{slot.subjectName}</p>
-      <div className="flex items-center justify-between pt-1">
-        <span className="text-[14px] text-ink-muted">{slot.lecturerName}</span>
-        {slot.archived && <StatusBadge status="archived" />}
-      </div>
-    </div>
-  );
-
-  const mobileDaySlots = entriesByDay.get(selectedMobileDay) ?? [];
 
   return (
     <div className="space-y-6">
@@ -357,279 +318,43 @@ export const TimetableView: React.FC = () => {
       ) : (
         <>
           {subTab === 'schedule' && (
-            visibleEntries.length === 0 ? (
-              <EmptyState
-                icon={<Calendar className="w-6 h-6" />}
-                title={t.timetable.noEntriesTitle}
-                description={t.timetable.noEntriesDesc}
-              />
-            ) : (
-              <>
-                {/* Mobile Day-Pill Selector (<md) */}
-                <div className="md:hidden space-y-4">
-                  <div
-                    role="tablist"
-                    aria-label={t.timetable.dayOfWeek}
-                    className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
-                  >
-                    {DAY_NUMS.map((dayNum) => {
-                      const active = selectedMobileDay === dayNum;
-                      const isToday = serverTime.dayOfWeek === dayNum;
-                      const count = (entriesByDay.get(dayNum) ?? []).length;
-                      return (
-                        <button
-                          key={dayNum}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setSelectedMobileDay(dayNum)}
-                          className={`min-h-[44px] min-w-[54px] px-3 py-2 rounded-full text-[14px] font-bold border transition-all flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer active:scale-[0.97] ${
-                            active
-                              ? 'bg-violet text-white border-violet rc-shadow-card'
-                              : isToday
-                                ? 'bg-violet-soft text-violet-ink border-violet/40'
-                                : 'bg-surface text-ink border-line hover:bg-surface-subtle'
-                          }`}
-                        >
-                          <span>{t.daysShort[dayNum]}</span>
-                          <span
-                            aria-hidden="true"
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              count > 0
-                                ? active
-                                  ? 'bg-lime'
-                                  : 'bg-violet'
-                                : 'bg-transparent'
-                            }`}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <BentoCard
-                    variant={serverTime.dayOfWeek === selectedMobileDay ? 'hero' : 'default'}
-                    className="p-4 space-y-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <h2 className="font-display text-[18px] font-bold">{t.days[selectedMobileDay]}</h2>
-                      {serverTime.dayOfWeek === selectedMobileDay && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-violet-soft text-violet-ink text-[13px] font-bold border border-violet/25">
-                          {t.common.today}
-                        </span>
-                      )}
-                    </div>
-                    {mobileDaySlots.length === 0 ? (
-                      <p className="text-[15px] text-ink-muted py-4 text-center">
-                        {t.timetable.noClassesOnDay.replace('{day}', t.days[selectedMobileDay])}
-                      </p>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {mobileDaySlots.map((slot) =>
-                          renderSlotCard(slot, serverTime.dayOfWeek === selectedMobileDay)
-                        )}
-                      </div>
-                    )}
-                  </BentoCard>
-                </div>
-
-                {/* Desktop Weekly Grid (md+) */}
-                <div className="hidden md:grid md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {DAY_NUMS.map((dayNum) => {
-                    const slots = entriesByDay.get(dayNum) ?? [];
-                    if (slots.length === 0) return null;
-                    const isToday = serverTime.dayOfWeek === dayNum;
-                    return (
-                      <BentoCard
-                        key={dayNum}
-                        variant={isToday ? 'hero' : 'default'}
-                        className={`p-4 space-y-3 ${isToday ? 'border-2 border-violet' : ''}`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <h2 className="font-display text-[18px] font-bold">{t.days[dayNum]}</h2>
-                          {isToday && (
-                            <span className="px-2.5 py-0.5 rounded-full bg-violet-soft text-violet-ink text-[13px] font-bold border border-violet/25">
-                              {t.common.today}
-                            </span>
-                          )}
-                        </div>
-                        <div className="space-y-2.5">
-                          {slots.map((slot) => renderSlotCard(slot, isToday))}
-                        </div>
-                      </BentoCard>
-                    );
-                  })}
-                </div>
-              </>
-            )
+            <WeeklyGrid
+              visibleEntries={visibleEntries}
+              entriesByDay={entriesByDay}
+              todayDayOfWeek={serverTime.dayOfWeek}
+              selectedMobileDay={selectedMobileDay}
+              onSelectMobileDay={setSelectedMobileDay}
+            />
           )}
 
           {subTab === 'holidays' && (
-            <BentoCard className="p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-[19px] font-bold">{t.timetable.holidaysTitle}</h2>
-                  <p className="text-[14px] text-ink-muted">{t.timetable.holidaysDesc}</p>
-                </div>
-                {isAdmin && (
-                  <Button onClick={() => setHolOpen(true)}>
-                    <Plus className="w-4 h-4" />
-                    <span>{t.timetable.addHoliday}</span>
-                  </Button>
-                )}
-              </div>
-              {data.holidays.length === 0 ? (
-                <EmptyState
-                  icon={<Sparkles className="w-6 h-6" />}
-                  title={t.timetable.noHolidaysTitle}
-                  description={t.timetable.noHolidaysDesc}
-                />
-              ) : (
-                <div className="space-y-2.5">
-                  {data.holidays.map((h) => (
-                    <div
-                      key={h.id}
-                      className="p-4 rounded-[14px] border border-line bg-surface-subtle flex items-center justify-between gap-3"
-                    >
-                      <div>
-                        <p className="font-bold text-[16px] text-ink">{h.name}</p>
-                        <p className="text-[14px] text-ink-muted tabular-nums">
-                          {h.date} {h.description ? `· ${h.description}` : ''}
-                        </p>
-                      </div>
-                      {isAdmin && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`${h.name}`}
-                          onClick={async () => {
-                            if (isDemoMode) {
-                              mutateDemo((p) => ({ ...p, holidays: p.holidays.filter((x) => x.id !== h.id) }));
-                            } else {
-                              await deleteSimpleDoc(profile, 'holidays', h.id, 'DELETE_HOLIDAY');
-                              await refresh();
-                            }
-                          }}
-                        >
-                          <Trash2 className="w-4 h-4 text-absent-ink" />
-                        </Button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </BentoCard>
+            <HolidaysPanel
+              holidays={data.holidays}
+              isAdmin={isAdmin}
+              onAddHoliday={() => setHolOpen(true)}
+              onDeleteHoliday={async (h) => {
+                if (isDemoMode) {
+                  mutateDemo((p) => ({ ...p, holidays: p.holidays.filter((x) => x.id !== h.id) }));
+                } else {
+                  await deleteSimpleDoc(profile, 'holidays', h.id, 'DELETE_HOLIDAY');
+                  await refreshScope(['holidays']);
+                }
+              }}
+            />
           )}
 
           {subTab === 'terms' && isAdmin && (
-            <div className="grid lg:grid-cols-2 gap-6">
-              <BentoCard className="p-5 space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <h2 className="font-display text-[19px] font-bold">{t.timetable.academicYearsTitle}</h2>
-                  <Button size="sm" onClick={() => setYearOpen(true)}>
-                    <Plus className="w-4 h-4" />
-                    <span>{t.timetable.addYear}</span>
-                  </Button>
-                </div>
-                {data.academicYears.length === 0 ? (
-                  <EmptyState
-                    icon={<Calendar className="w-6 h-6" />}
-                    title={t.timetable.noYearsTitle}
-                    description={t.timetable.noYearsDesc}
-                  />
-                ) : (
-                  <div className="space-y-2.5">
-                    {data.academicYears.map((y) => (
-                      <div
-                        key={y.id}
-                        className="p-4 rounded-[14px] border border-line bg-surface-subtle flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <p className="font-bold text-[16px] text-ink">{y.name}</p>
-                          <p className="text-[14px] text-ink-muted tabular-nums">
-                            {y.startDate} {t.common.to} {y.endDate}
-                          </p>
-                        </div>
-                        <StatusBadge status={y.archived ? 'archived' : 'active'} />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </BentoCard>
-
-              <BentoCard className="p-5 space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <h2 className="font-display text-[19px] font-bold">{t.timetable.semestersTitle}</h2>
-                  <Button size="sm" onClick={() => setSemOpen(true)}>
-                    <Plus className="w-4 h-4" />
-                    <span>{t.timetable.addSemester}</span>
-                  </Button>
-                </div>
-                {data.semesters.length === 0 ? (
-                  <EmptyState
-                    icon={<Archive className="w-6 h-6" />}
-                    title={t.timetable.noSemestersTitle}
-                    description={t.timetable.noSemestersDesc}
-                  />
-                ) : (
-                  <div className="space-y-2.5">
-                    {data.semesters.map((s) => (
-                      <div
-                        key={s.id}
-                        className="p-4 rounded-[14px] border border-line bg-surface-subtle flex flex-wrap items-center justify-between gap-3"
-                      >
-                        <div>
-                          <p className="font-bold text-[16px] text-ink">{s.name}</p>
-                          <p className="text-[14px] text-ink-muted tabular-nums">
-                            {s.startDate} {t.common.to} {s.endDate}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <StatusBadge status={s.archived ? 'archived' : 'active'} />
-                          {!s.archived && (
-                            <Button variant="secondary" size="sm" onClick={() => setArchiveTarget(s)}>
-                              <Archive className="w-4 h-4" />
-                              <span>{t.timetable.archiveBtn}</span>
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </BentoCard>
-            </div>
+            <TermsPanel
+              academicYears={data.academicYears}
+              semesters={data.semesters}
+              onAddYear={() => setYearOpen(true)}
+              onAddSemester={() => setSemOpen(true)}
+              onArchiveSemester={(s) => setArchiveTarget(s)}
+            />
           )}
 
           {subTab === 'rooms' && isAdmin && (
-            <BentoCard className="p-5 space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="font-display text-[19px] font-bold">{t.timetable.roomsTitle}</h2>
-                <Button onClick={() => setRoomOpen(true)}>
-                  <Plus className="w-4 h-4" />
-                  <span>{t.timetable.addRoom}</span>
-                </Button>
-              </div>
-              {data.rooms.length === 0 ? (
-                <EmptyState
-                  icon={<DoorOpen className="w-6 h-6" />}
-                  title={t.timetable.noRoomsTitle}
-                  description={t.timetable.noRoomsDesc}
-                />
-              ) : (
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {data.rooms.map((r) => (
-                    <div key={r.id} className="p-4 rounded-[14px] border border-line bg-surface-subtle space-y-1">
-                      <span className="text-[14px] font-bold text-violet-ink">{r.code}</span>
-                      <p className="font-bold text-[16px] text-ink">{r.name}</p>
-                      <p className="text-[14px] text-ink-muted tabular-nums">
-                        {r.building} · {t.timetable.capacity} {r.capacity}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </BentoCard>
+            <RoomsPanel rooms={data.rooms} onAddRoom={() => setRoomOpen(true)} />
           )}
         </>
       )}
@@ -718,7 +443,7 @@ export const TimetableView: React.FC = () => {
                 }));
               } else {
                 await createSimpleDoc(profile, 'academicYears', payload, 'CREATE_ACADEMIC_YEAR');
-                await refresh();
+                await refreshScope(['academicYears']);
               }
               setYearOpen(false);
             } finally {
@@ -774,7 +499,7 @@ export const TimetableView: React.FC = () => {
                 }));
               } else {
                 await createSimpleDoc(profile, 'semesters', payload, 'CREATE_SEMESTER');
-                await refresh();
+                await refreshScope(['semesters']);
               }
               setSemOpen(false);
             } finally {
@@ -849,7 +574,7 @@ export const TimetableView: React.FC = () => {
                 }));
               } else {
                 await createSimpleDoc(profile, 'rooms', payload, 'CREATE_ROOM');
-                await refresh();
+                await refreshScope(['rooms']);
               }
               setRoomOpen(false);
             } finally {
@@ -911,7 +636,7 @@ export const TimetableView: React.FC = () => {
                 }));
               } else {
                 await createSimpleDoc(profile, 'holidays', payload, 'CREATE_HOLIDAY');
-                await refresh();
+                await refreshScope(['holidays']);
               }
               setHolOpen(false);
             } finally {

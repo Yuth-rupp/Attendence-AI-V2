@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
+  AvatarChip,
   BentoCard,
   Button,
   EmptyState,
@@ -176,16 +177,19 @@ export const StudentProfileView: React.FC = () => {
                         setSelectedEmail(st.email);
                         setPage(1);
                       }}
-                      className={`w-full min-h-[44px] text-left p-3 rounded-[12px] border transition-colors cursor-pointer ${
+                      className={`w-full min-h-[44px] text-left p-3 rounded-[12px] border transition-colors cursor-pointer flex items-center gap-3 ${
                         isSelected
                           ? 'border-violet bg-violet-soft'
                           : 'border-line bg-surface hover:bg-surface-subtle'
                       }`}
                     >
-                      <p className="font-bold text-[15px] text-ink">{st.name}</p>
-                      <p className="text-[14px] text-ink-muted truncate tabular-nums">
-                        {st.code || st.email}
-                      </p>
+                      <AvatarChip name={st.name} seed={st.email} size="sm" />
+                      <div className="min-w-0">
+                        <p className="font-bold text-[15px] text-ink truncate">{st.name}</p>
+                        <p className="text-[14px] text-ink-muted truncate tabular-nums">
+                          {st.code || st.email}
+                        </p>
+                      </div>
                     </button>
                   );
                 })}
@@ -198,26 +202,29 @@ export const StudentProfileView: React.FC = () => {
               {/* Executive Bento Header */}
               <BentoCard variant="hero" className="p-5 sm:p-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-                  <div className="space-y-2 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-display text-[24px] font-extrabold text-ink">
-                        {activeStudent.name}
-                      </h2>
-                      {overallStats.rate !== null && (
-                        <StatusBadge
-                          status={isBelowThreshold ? 'absent' : 'present'}
-                          label={isBelowThreshold ? t.dashboard.belowThresholdBadge : t.dashboard.onTrackBadge}
-                        />
-                      )}
+                  <div className="flex items-start gap-4 min-w-0">
+                    <AvatarChip name={activeStudent.name} seed={activeStudent.email} size="lg" />
+                    <div className="space-y-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="font-display text-[24px] font-extrabold text-ink">
+                          {activeStudent.name}
+                        </h2>
+                        {overallStats.rate !== null && (
+                          <StatusBadge
+                            status={isBelowThreshold ? 'absent' : 'present'}
+                            label={isBelowThreshold ? t.dashboard.belowThresholdBadge : t.dashboard.onTrackBadge}
+                          />
+                        )}
+                      </div>
+                      <p className="text-[14px] text-ink-muted tabular-nums">
+                        {activeStudent.code ? `${activeStudent.code} · ` : ''}
+                        {activeStudent.email}
+                      </p>
+                      <p className="text-[14px] text-ink-muted tabular-nums">
+                        {overallStats.attended}/{overallStats.countable} {t.students.sessionsLabel}
+                        {overallStats.leave > 0 ? ` · ${overallStats.leave} ${t.dashboard.approvedLeaveNote}` : ''}
+                      </p>
                     </div>
-                    <p className="text-[14px] text-ink-muted tabular-nums">
-                      {activeStudent.code ? `${activeStudent.code} · ` : ''}
-                      {activeStudent.email}
-                    </p>
-                    <p className="text-[14px] text-ink-muted tabular-nums">
-                      {overallStats.attended}/{overallStats.countable} {t.students.sessionsLabel}
-                      {overallStats.leave > 0 ? ` · ${overallStats.leave} ${t.dashboard.approvedLeaveNote}` : ''}
-                    </p>
                   </div>
 
                   <RingGauge

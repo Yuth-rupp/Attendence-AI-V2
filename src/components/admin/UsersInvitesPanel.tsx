@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { RotateCcw, Search, UserPlus } from 'lucide-react';
+import { Pencil, RotateCcw, Search, Trash2, UserPlus } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { useLanguage } from '../../contexts/LanguageContext';
-import { saveInvite, updateUserAccount } from '../../lib/firestoreService';
-import type { UserProfile, UserRole } from '../../types/models';
+import { deleteInviteDoc, saveInvite, updateUserAccount } from '../../lib/firestoreService';
+import type { UserInvite, UserProfile, UserRole } from '../../types/models';
 import {
+  AvatarChip,
   BentoCard,
   Button,
   ConfirmDialog,
@@ -24,7 +25,7 @@ export const UsersInvitesPanel: React.FC<{
   onError: (msg: string | null) => void;
 }> = ({ onError }) => {
   const { profile, isDemoMode } = useAuth();
-  const { data, refresh, mutateDemo, serverTime } = useData();
+  const { data, refreshScope, mutateDemo, serverTime } = useData();
   const { t } = useLanguage();
   const { pushToast } = useToast();
 
@@ -34,6 +35,7 @@ export const UsersInvitesPanel: React.FC<{
   const [busy, setBusy] = useState(false);
 
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [editingInvite, setEditingInvite] = useState<UserInvite | null>(null);
   const [inviteForm, setInviteForm] = useState({
     email: '',
     name: '',
@@ -41,6 +43,15 @@ export const UsersInvitesPanel: React.FC<{
     departmentId: '',
     studentCode: '',
   });
+  const [revokeInviteTarget, setRevokeInviteTarget] = useState<UserInvite | null>(null);
+
+  const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
+  const [userForm, setUserForm] = useState({
+    role: 'student' as UserRole,
+    departmentId: '',
+    studentCode: '',
+  });
+
   const [confirmUser, setConfirmUser] = useState<UserProfile | null>(null);
 
   const filteredUsers = useMemo(() => {
@@ -73,7 +84,34 @@ export const UsersInvitesPanel: React.FC<{
     setPage(1);
   };
 
-  const handleCreateInvite = async (e: React.FormEvent) => {
+  const openNewInvite = () => {
+    setEditingInvite(null);
+    setInviteForm({ email: '', name: '', role: 'student', departmentId: '', studentCode: '' });
+    setInviteOpen(true);
+  };
+
+  const openEditInvite = (inv: UserInvite) => {
+    setEditingInvite(inv);
+    setInviteForm({
+      email: inv.email,
+      name: inv.name,
+      role: inv.role,
+      departmentId: inv.departmentId || '',
+      studentCode: inv.studentCode || '',
+    });
+    setInviteOpen(true);
+  };
+
+  const openEditUser = (u: UserProfile) => {
+    setEditingUser(u);
+    setUserForm({
+      role: u.role,
+      departmentId: u.departmentId || '',
+      studentCode: u.studentCode || '',
+    });
+  };
+
+  const handleSaveInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     onError(null);
     if (!inviteForm.email.includes('@') || inviteForm.name.trim().length < 2) {
@@ -94,10 +132,10 @@ export const UsersInvitesPanel: React.FC<{
               role: inviteForm.role,
               departmentId: inviteForm.departmentId,
               studentCode: inviteForm.studentCode.trim(),
-              active: true,
+              active: editingInvite ? editingInvite.active : true,
               linkedUid: '',
-              createdByUid: profile.uid,
-              createdAt: serverTime.iso,
+              createdByUid: editingInvite?.createdByUid ?? profile.uid,
+              createdAt: editingInvite?.createdAt ?? serverTime.iso,
               updatedAt: serverTime.iso,
             },
             ...prev.invites.filter((i) => i.email !== email),
@@ -110,17 +148,86 @@ export const UsersInvitesPanel: React.FC<{
           role: inviteForm.role,
           departmentId: inviteForm.departmentId,
           studentCode: inviteForm.studentCode.trim(),
-          active: true,
+          active: editingInvite ? editingInvite.active : true,
         });
-        await refresh();
+        await refreshScope(['invites']);
       }
       const roleLabel = t.roles[inviteForm.role];
-      setInviteForm({ email: '', name: '', role: 'student', departmentId: '', studentCode: '' });
-      setInviteOpen(false);
       pushToast({
-        message: t.admin.inviteAddedSuccess.replace('{email}', email).replace('{role}', roleLabel),
+        message: editingInvite
+          ? t.extras.inviteUpdatedSuccess.replace('{email}', email)
+          : t.admin.inviteAddedSuccess.replace('{email}', email).replace('{role}', roleLabel),
         tone: 'success',
       });
+      setInviteForm({ email: '', name: '', role: 'student', departmentId: '', studentCode: '' });
+      setEditingInvite(null);
+      setInviteOpen(false);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t.common.somethingWentWrong);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevokeInvite = async () => {
+    if (!revokeInviteTarget) return;
+    onError(null);
+    setBusy(true);
+    try {
+      const email = revokeInviteTarget.email.toLowerCase();
+      if (isDemoMode) {
+        mutateDemo((prev) => ({
+          ...prev,
+          invites: prev.invites.filter((i) => i.email.toLowerCase() !== email),
+        }));
+      } else {
+        await deleteInviteDoc(profile, email);
+        await refreshScope(['invites']);
+      }
+      pushToast({
+        message: t.extras.inviteRevokedSuccess.replace('{email}', email),
+        tone: 'info',
+      });
+      setRevokeInviteTarget(null);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t.common.somethingWentWrong);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveUserEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    onError(null);
+    setBusy(true);
+    try {
+      const updates = {
+        role: userForm.role,
+        departmentId: userForm.departmentId,
+        studentCode: userForm.studentCode.trim(),
+      };
+      if (isDemoMode) {
+        mutateDemo((prev) => ({
+          ...prev,
+          users: prev.users.map((u) =>
+            u.uid === editingUser.uid ? { ...u, ...updates, updatedAt: serverTime.iso } : u
+          ),
+          invites: prev.invites.map((i) =>
+            i.email.toLowerCase() === editingUser.email.toLowerCase()
+              ? { ...i, ...updates, updatedAt: serverTime.iso }
+              : i
+          ),
+        }));
+      } else {
+        await updateUserAccount(profile, editingUser, updates);
+        await refreshScope(['users', 'invites']);
+      }
+      pushToast({
+        message: t.extras.userUpdatedSuccess.replace('{name}', editingUser.name),
+        tone: 'success',
+      });
+      setEditingUser(null);
     } catch (err) {
       onError(err instanceof Error ? err.message : t.common.somethingWentWrong);
     } finally {
@@ -141,7 +248,7 @@ export const UsersInvitesPanel: React.FC<{
         }));
       } else {
         await updateUserAccount(profile, confirmUser, { active: nextActive });
-        await refresh();
+        await refreshScope(['users', 'invites']);
       }
       pushToast({
         message: (nextActive ? t.admin.userActivatedSuccess : t.admin.userDeactivatedSuccess).replace(
@@ -192,7 +299,7 @@ export const UsersInvitesPanel: React.FC<{
             <option value="student">{t.roles.student}</option>
           </Select>
         </div>
-        <Button onClick={() => setInviteOpen(true)}>
+        <Button onClick={openNewInvite}>
           <UserPlus className="w-4 h-4" />
           <span>{t.admin.addUserByEmail}</span>
         </Button>
@@ -235,12 +342,17 @@ export const UsersInvitesPanel: React.FC<{
                     return (
                       <tr key={u.uid} className="hover:bg-surface-subtle/60 transition-colors">
                         <td className="py-3.5 pr-4 font-semibold">
-                          {u.name}
-                          {u.studentCode && (
-                            <span className="block text-[14px] font-normal text-ink-muted tabular-nums">
-                              {u.studentCode}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-3">
+                            <AvatarChip name={u.name} seed={u.email} size="sm" />
+                            <div>
+                              <span>{u.name}</span>
+                              {u.studentCode && (
+                                <span className="block text-[13px] font-normal text-ink-muted tabular-nums">
+                                  {u.studentCode}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td className="py-3.5 pr-4 text-ink-muted">{u.email}</td>
                         <td className="py-3.5 pr-4">{t.roles[u.role]}</td>
@@ -249,15 +361,26 @@ export const UsersInvitesPanel: React.FC<{
                           <StatusBadge status={u.active ? 'active' : 'inactive'} />
                         </td>
                         <td className="py-3.5 text-right">
-                          {u.uid !== profile.uid && (
+                          <div className="inline-flex items-center justify-end gap-2">
                             <Button
-                              variant={u.active ? 'danger' : 'success'}
+                              variant="secondary"
                               size="sm"
-                              onClick={() => setConfirmUser(u)}
+                              aria-label={`${t.common.edit} ${u.name}`}
+                              onClick={() => openEditUser(u)}
                             >
-                              {u.active ? t.admin.deactivate : t.admin.reactivate}
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>{t.common.edit}</span>
                             </Button>
-                          )}
+                            {u.uid !== profile.uid && (
+                              <Button
+                                variant={u.active ? 'danger' : 'success'}
+                                size="sm"
+                                onClick={() => setConfirmUser(u)}
+                              >
+                                {u.active ? t.admin.deactivate : t.admin.reactivate}
+                              </Button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -275,9 +398,12 @@ export const UsersInvitesPanel: React.FC<{
                     className="p-4 rounded-[14px] border border-line bg-surface-subtle space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-bold text-[16px]">{u.name}</p>
-                        <p className="text-[14px] text-ink-muted break-all">{u.email}</p>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <AvatarChip name={u.name} seed={u.email} size="sm" />
+                        <div className="min-w-0">
+                          <p className="font-bold text-[16px] truncate">{u.name}</p>
+                          <p className="text-[13px] text-ink-muted break-all">{u.email}</p>
+                        </div>
                       </div>
                       <StatusBadge status={u.active ? 'active' : 'inactive'} />
                     </div>
@@ -296,16 +422,22 @@ export const UsersInvitesPanel: React.FC<{
                         </span>
                       )}
                     </div>
-                    {u.uid !== profile.uid && (
-                      <Button
-                        variant={u.active ? 'danger' : 'success'}
-                        size="sm"
-                        onClick={() => setConfirmUser(u)}
-                        className="w-full"
-                      >
-                        {u.active ? t.admin.deactivateAccount : t.admin.reactivateAccount}
+                    <div className="flex flex-wrap gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => openEditUser(u)} className="flex-1">
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>{t.common.edit}</span>
                       </Button>
-                    )}
+                      {u.uid !== profile.uid && (
+                        <Button
+                          variant={u.active ? 'danger' : 'success'}
+                          size="sm"
+                          onClick={() => setConfirmUser(u)}
+                          className="flex-1"
+                        >
+                          {u.active ? t.admin.deactivate : t.admin.reactivate}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -336,28 +468,62 @@ export const UsersInvitesPanel: React.FC<{
             {pendingInvites.map((inv) => (
               <div
                 key={inv.id}
-                className="p-3.5 rounded-[14px] border border-line bg-surface-subtle flex flex-col gap-1.5"
+                className="p-3.5 rounded-[14px] border border-line bg-surface-subtle flex flex-col justify-between gap-2.5"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-[15px] truncate">{inv.name}</span>
-                  <StatusBadge status={inv.active ? 'pending' : 'inactive'} />
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AvatarChip name={inv.name} seed={inv.email} size="sm" />
+                      <span className="font-bold text-[15px] truncate">{inv.name}</span>
+                    </div>
+                    <StatusBadge status={inv.active ? 'pending' : 'inactive'} />
+                  </div>
+                  <span className="block text-[14px] text-ink-muted break-all">{inv.email}</span>
+                  <span className="block text-[14px] font-semibold text-violet-ink tabular-nums">
+                    {t.roles[inv.role]} {inv.studentCode ? `· ${inv.studentCode}` : ''}
+                  </span>
                 </div>
-                <span className="text-[14px] text-ink-muted break-all">{inv.email}</span>
-                <span className="text-[14px] font-semibold text-violet-ink tabular-nums">
-                  {t.roles[inv.role]} {inv.studentCode ? `· ${inv.studentCode}` : ''}
-                </span>
+                <div className="flex items-center gap-2 pt-2 border-t border-line">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openEditInvite(inv)}
+                    className="flex-1"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>{t.common.edit}</span>
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => setRevokeInviteTarget(inv)}
+                    className="flex-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{t.extras.revokeInvite}</span>
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
         )}
       </BentoCard>
 
-      <Modal open={inviteOpen} onClose={() => setInviteOpen(false)} title={t.admin.modalAddUserTitle}>
-        <form onSubmit={(e) => void handleCreateInvite(e)} className="space-y-4">
+      {/* Add / Edit Invite Modal */}
+      <Modal
+        open={inviteOpen}
+        onClose={() => {
+          setInviteOpen(false);
+          setEditingInvite(null);
+        }}
+        title={editingInvite ? t.extras.editInvite : t.admin.modalAddUserTitle}
+      >
+        <form onSubmit={(e) => void handleSaveInvite(e)} className="space-y-4">
           <Input
             label={t.admin.googleEmailLabel}
             type="email"
             required
+            disabled={Boolean(editingInvite)}
             placeholder="lecturer@college.edu.kh"
             value={inviteForm.email}
             onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
@@ -401,15 +567,87 @@ export const UsersInvitesPanel: React.FC<{
             />
           )}
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setInviteOpen(false)}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setInviteOpen(false);
+                setEditingInvite(null);
+              }}
+            >
               {t.common.cancel}
             </Button>
             <Button type="submit" disabled={busy}>
-              {t.admin.addUserBtn}
+              {editingInvite ? t.extras.saveChanges : t.admin.addUserBtn}
             </Button>
           </div>
         </form>
       </Modal>
+
+      {/* Edit Linked User Modal */}
+      <Modal
+        open={Boolean(editingUser)}
+        onClose={() => setEditingUser(null)}
+        title={t.extras.editUser}
+      >
+        <form onSubmit={(e) => void handleSaveUserEdit(e)} className="space-y-4">
+          <div className="flex items-center gap-3 p-3 rounded-[14px] bg-surface-subtle border border-line">
+            <AvatarChip name={editingUser?.name ?? ''} seed={editingUser?.email} size="md" />
+            <div className="min-w-0">
+              <p className="font-bold text-[15px] text-ink truncate">{editingUser?.name}</p>
+              <p className="text-[13px] text-ink-muted truncate">{editingUser?.email}</p>
+            </div>
+          </div>
+          <Select
+            label={t.admin.roleLabel}
+            value={userForm.role}
+            onChange={(e) => setUserForm({ ...userForm, role: e.target.value as UserRole })}
+          >
+            <option value="student">{t.roles.student}</option>
+            <option value="class_monitor">{t.roles.class_monitor}</option>
+            <option value="lecturer">{t.roles.lecturer}</option>
+            <option value="hod">{t.roles.hod}</option>
+            <option value="admin">{t.roles.admin}</option>
+          </Select>
+          <Select
+            label={t.admin.departmentLabel}
+            value={userForm.departmentId}
+            onChange={(e) => setUserForm({ ...userForm, departmentId: e.target.value })}
+          >
+            <option value="">{t.admin.collegeWide}</option>
+            {data.departments.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.code} — {d.name}
+              </option>
+            ))}
+          </Select>
+          <Input
+            label={t.admin.studentCodeLabel}
+            placeholder="CS-2026-042"
+            value={userForm.studentCode}
+            onChange={(e) => setUserForm({ ...userForm, studentCode: e.target.value })}
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setEditingUser(null)}>
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {t.extras.saveChanges}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(revokeInviteTarget)}
+        title={t.extras.revokeInviteTitle}
+        message={t.extras.revokeInviteConfirm.replace('{email}', revokeInviteTarget?.email ?? '')}
+        confirmLabel={t.extras.revokeInvite}
+        danger
+        busy={busy}
+        onCancel={() => setRevokeInviteTarget(null)}
+        onConfirm={() => void handleRevokeInvite()}
+      />
 
       <ConfirmDialog
         open={Boolean(confirmUser)}
