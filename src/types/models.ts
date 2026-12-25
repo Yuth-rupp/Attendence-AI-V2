@@ -254,6 +254,10 @@ export interface AppNotification {
   kind: 'leave_status' | 'low_attendance' | 'session_reminder' | 'system';
   read: boolean;
   linkTab?: NavTab;
+  leaveRequestId?: string;
+  classId?: string;
+  sessionId?: string;
+  departmentId?: string;
   createdAt: string;
 }
 

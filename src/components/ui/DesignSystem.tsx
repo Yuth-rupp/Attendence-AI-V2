@@ -30,6 +30,8 @@ export {
   EmptyState,
   ErrorBanner,
   SuccessBanner,
+  SaveStateIndicator,
+  PartialDataBanner,
   ErrorBoundary,
 } from './Feedback';
 

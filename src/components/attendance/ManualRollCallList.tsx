@@ -110,25 +110,25 @@ export const ManualRollCallList: React.FC<{
     { active: string; icon: React.ReactNode; short: string; full: string }
   > = {
     present: {
-      active: 'bg-present text-white border-present rc-shadow-card',
+      active: 'bg-present text-white border-present ring-2 ring-present/35',
       icon: <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />,
       short: t.statusShort.present,
       full: t.status.present,
     },
     late: {
-      active: 'bg-late text-white border-late rc-shadow-card',
+      active: 'bg-late text-white border-late ring-2 ring-late/35',
       icon: <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />,
       short: t.statusShort.late,
       full: t.status.late,
     },
     absent: {
-      active: 'bg-absent text-white border-absent rc-shadow-card',
+      active: 'bg-absent text-white border-absent ring-2 ring-absent/35',
       icon: <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />,
       short: t.statusShort.absent,
       full: t.status.absent,
     },
     leave: {
-      active: 'bg-leave text-white border-leave rc-shadow-card',
+      active: 'bg-leave text-white border-leave ring-2 ring-leave/35',
       icon: <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />,
       short: t.statusShort.leave,
       full: t.status.leave,
@@ -240,7 +240,7 @@ export const ManualRollCallList: React.FC<{
             }
           />
         ) : (
-          <div className="space-y-2.5">
+          <div className="divide-y divide-line">
             {filteredRoster.map((st) => {
               const em = st.studentEmail.toLowerCase();
               const existing = sessionRecords.find((r) => r.studentEmail.toLowerCase() === em);
@@ -258,12 +258,12 @@ export const ManualRollCallList: React.FC<{
                   key={em}
                   id={`roll-row-${encodeURIComponent(em)}`}
                   onClick={() => onSelectActiveRow?.(em)}
-                  className={`p-3.5 sm:p-4 rounded-[16px] border transition-all duration-200 space-y-3 ${
+                  className={`py-3.5 px-2 -mx-2 rounded-[12px] transition-colors space-y-3 ${
                     isHighlighted
-                      ? 'border-violet bg-violet-soft/60 ring-2 ring-violet/35'
+                      ? 'bg-violet-soft'
                       : isActiveRow
-                        ? 'border-violet/60 bg-violet-soft/30 ring-1 ring-violet/25'
-                        : 'border-line bg-surface hover:border-line-strong'
+                        ? 'bg-violet-soft/45'
+                        : 'hover:bg-surface-subtle/50'
                   }`}
                 >
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -286,9 +286,9 @@ export const ManualRollCallList: React.FC<{
                       </div>
                     </div>
 
-                    {/* Tactile 44px+ Segmented P / L / A / Leave Buttons */}
+                    {/* Large One-Thumb 48px+ Status Buttons with clear icon + label + selected ring */}
                     <div
-                      className="grid grid-cols-4 gap-1.5 shrink-0"
+                      className="grid grid-cols-4 gap-2 shrink-0"
                       role="group"
                       aria-label={`${st.studentName} ${t.nav.attendance}`}
                     >
@@ -307,10 +307,10 @@ export const ManualRollCallList: React.FC<{
                             }}
                             aria-pressed={active}
                             aria-label={`${st.studentName}: ${meta.full}`}
-                            className={`min-h-[44px] px-2.5 sm:px-3 py-2 rounded-[12px] border text-[13px] sm:text-[14px] font-bold inline-flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer disabled:opacity-60 active:scale-[0.95] ${
+                            className={`min-h-[48px] px-2.5 sm:px-3.5 py-2 rounded-[12px] border text-[13px] sm:text-[14px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 active:scale-[0.96] whitespace-nowrap ${
                               active
                                 ? meta.active
-                                : 'bg-surface-subtle/60 border-line-strong text-ink hover:bg-surface-subtle'
+                                : 'bg-surface border-line-strong text-ink hover:bg-surface-subtle'
                             }`}
                           >
                             {meta.icon}
@@ -337,9 +337,9 @@ export const ManualRollCallList: React.FC<{
           </div>
         )}
 
-        {/* Floating Frosted-Glass Sticky Bottom Bar with Live RollStrip & Submit Actions */}
+        {/* Solid Sticky Submit Bar positioned cleanly above the solid mobile bottom nav */}
         {canEditDraft && roster.length > 0 && (
-          <div className="sticky bottom-[84px] lg:bottom-4 z-20 p-4 rounded-[20px] rc-glass-bar text-bar-ink border rc-shadow-float space-y-3">
+          <div className="sticky bottom-[76px] lg:bottom-4 z-20 p-4 rounded-[18px] bg-bar-bg text-bar-ink border border-white/15 rc-shadow-float space-y-3">
             <RollStrip
               entries={rollStripEntries}
               compact

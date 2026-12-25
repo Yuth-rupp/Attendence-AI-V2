@@ -6,9 +6,9 @@ import { useLanguage } from '../contexts/LanguageContext';
 import {
   createNotification,
   createSimpleDoc,
-  updateSimpleDoc,
-  upsertAttendanceRecordWithVersion,
+  reviewLeaveAtomically,
 } from '../lib/firestoreService';
+import { getAuthoritativeNow } from '../lib/api';
 import type { LeaveRequest, LeaveRequestType } from '../types/models';
 import {
   AvatarChip,
@@ -20,6 +20,7 @@ import {
   LoadingSkeleton,
   Modal,
   PaginationBar,
+  PartialDataBanner,
   SegmentedControl,
   Select,
   StatusBadge,
@@ -32,7 +33,7 @@ type LeaveFilter = 'all' | 'pending' | 'approved' | 'rejected';
 
 export const LeaveView: React.FC = () => {
   const { profile, isDemoMode } = useAuth();
-  const { data, loading, error, refresh, refreshScope, mutateDemo, serverTime } = useData();
+  const { data, loading, error, partialFlags, loadingMore, loadMore, refresh, refreshScope, mutateDemo, serverTime } = useData();
   const { t } = useLanguage();
   const { pushToast } = useToast();
 
@@ -129,14 +130,21 @@ export const LeaveView: React.FC = () => {
           ],
         }));
       } else {
-        await createSimpleDoc(profile, 'leaveRequests', payload, 'SUBMIT_LEAVE_REQUEST');
+        const leaveRequestId = await createSimpleDoc(profile, 'leaveRequests', payload, 'SUBMIT_LEAVE_REQUEST');
         if (enrolment.lecturerUid) {
-          await createNotification(enrolment.lecturerUid, {
-            title: t.leave.newRequest,
-            body: `${profile.name} (${enrolment.className}: ${form.fromDate} – ${form.toDate})`,
-            kind: 'leave_status',
-            linkTab: 'leave',
-          });
+          try {
+            await createNotification(enrolment.lecturerUid, {
+              title: t.leave.newRequest,
+              body: `${profile.name} (${enrolment.className}: ${form.fromDate} – ${form.toDate})`,
+              kind: 'leave_status',
+              linkTab: 'leave',
+              leaveRequestId,
+              classId: enrolment.classId,
+              departmentId: enrolment.departmentId,
+            });
+          } catch {
+            pushToast({ message: t.reliability.notificationPartialWarning, tone: 'warning' });
+          }
         }
         await refreshScope(['leaveRequests', 'notifications']);
       }
@@ -235,38 +243,36 @@ export const LeaveView: React.FC = () => {
           };
         });
       } else {
-        await updateSimpleDoc(
+        const liveEnrolment = data.enrolments.find(
+          (en) =>
+            en.classId === reviewTarget.classId &&
+            en.studentEmail.toLowerCase() === reviewTarget.studentEmail.toLowerCase()
+        );
+        const existingMap = new Map(data.records.map((r) => [r.id, r]));
+        await reviewLeaveAtomically(
           profile,
-          'leaveRequests',
-          reviewTarget.id,
-          'status=pending',
-          updates,
-          reviewDecision === 'approved' ? 'APPROVE_LEAVE' : 'REJECT_LEAVE',
-          reviewComment.trim()
+          reviewTarget,
+          reviewDecision,
+          reviewComment.trim(),
+          matchingSessions,
+          liveEnrolment?.studentUid ?? reviewTarget.studentUid,
+          existingMap,
+          getAuthoritativeNow()
         );
 
-        // Update matching attendance sessions automatically on approval
-        for (const sess of matchingSessions) {
-          const existing = data.records.find(
-            (r) => r.sessionId === sess.id && r.studentEmail.toLowerCase() === reviewTarget.studentEmail.toLowerCase()
-          );
-          await upsertAttendanceRecordWithVersion(profile, sess, existing, {
-            studentUid: reviewTarget.studentUid,
-            studentEmail: reviewTarget.studentEmail.toLowerCase(),
-            studentName: reviewTarget.studentName,
-            studentCode: reviewTarget.studentCode,
-            status: 'leave',
-            method: 'leave',
-            correctionReason: `Approved leave (${reviewTarget.id}): ${reviewComment.trim()}`,
+        try {
+          await createNotification(reviewTarget.studentUid, {
+            title: `${t.nav.leave}: ${t.status[reviewDecision]}`,
+            body: `${reviewTarget.className} (${reviewTarget.fromDate}–${reviewTarget.toDate}): ${reviewComment.trim()}`,
+            kind: 'leave_status',
+            linkTab: 'leave',
+            leaveRequestId: reviewTarget.id,
+            classId: reviewTarget.classId,
+            departmentId: reviewTarget.departmentId,
           });
+        } catch {
+          pushToast({ message: t.reliability.notificationPartialWarning, tone: 'warning' });
         }
-
-        await createNotification(reviewTarget.studentUid, {
-          title: `${t.nav.leave}: ${t.status[reviewDecision]}`,
-          body: `${reviewTarget.className} (${reviewTarget.fromDate}–${reviewTarget.toDate}): ${reviewComment.trim()}`,
-          kind: 'leave_status',
-          linkTab: 'leave',
-        });
 
         await refreshScope(['leaveRequests', 'records', 'notifications']);
       }
@@ -320,6 +326,13 @@ export const LeaveView: React.FC = () => {
 
       {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
       {actionError && <ErrorBanner message={actionError} />}
+      <PartialDataBanner
+        count={data.leaveRequests.length}
+        label={t.nav.leave}
+        hasMore={partialFlags.leaveRequests}
+        loading={loadingMore.leaveRequests}
+        onLoadMore={() => void loadMore('leaveRequests')}
+      />
 
       {loading ? (
         <LoadingSkeleton rows={4} />

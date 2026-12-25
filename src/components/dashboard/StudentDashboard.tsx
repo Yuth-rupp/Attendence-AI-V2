@@ -46,112 +46,164 @@ export const StudentDashboard: React.FC<{
 }> = ({ threshold, studentOverall, studentNextClass, studentSubjectRates, onNavigate }) => {
   const { t } = useLanguage();
 
-  const renderMissBuffer = (attended: number, countable: number) => {
+  const computeMissBuffer = (attended: number, countable: number) => {
     if (countable < 3 || threshold <= 0 || threshold >= 100) return null;
     const canMiss = Math.floor((100 * attended - threshold * countable) / threshold);
     if (canMiss > 0) {
-      const label =
-        canMiss === 1
-          ? t.dashboard.canMissOne
-          : t.dashboard.canMissMany.replace('{n}', String(canMiss));
+      return {
+        kind: 'safe' as const,
+        count: canMiss,
+        label:
+          canMiss === 1
+            ? t.dashboard.canMissOne
+            : t.dashboard.canMissMany.replace('{n}', String(canMiss)),
+      };
+    }
+    if (canMiss === 0) {
+      return {
+        kind: 'zero' as const,
+        count: 0,
+        label: t.dashboard.canMissZero.replace('{threshold}', String(threshold)),
+      };
+    }
+    const needed = Math.ceil((threshold * countable - 100 * attended) / (100 - threshold));
+    return {
+      kind: 'recover' as const,
+      count: needed,
+      label:
+        needed === 1
+          ? t.dashboard.recoverOne.replace('{threshold}', String(threshold))
+          : t.dashboard.recoverMany
+              .replace('{threshold}', String(threshold))
+              .replace('{n}', String(needed)),
+    };
+  };
+
+  // Pick the most urgent subject (lowest rate / recovery needed) to spotlight first; fall back to overall
+  const overallAttended = studentOverall.present + studentOverall.late;
+  const urgentSubject = studentSubjectRates.find((s) => {
+    const info = computeMissBuffer(s.attended, s.countable);
+    return info?.kind === 'recover';
+  });
+  const heroBuffer = urgentSubject
+    ? {
+        subject: urgentSubject.subjectName,
+        info: computeMissBuffer(urgentSubject.attended, urgentSubject.countable),
+      }
+    : {
+        subject: t.dashboard.studentOverallRingTitle,
+        info: computeMissBuffer(overallAttended, studentOverall.countable),
+      };
+  const isHeroUrgent = heroBuffer.info?.kind === 'recover';
+
+  const renderMissBuffer = (attended: number, countable: number) => {
+    const info = computeMissBuffer(attended, countable);
+    if (!info) return null;
+    if (info.kind === 'safe') {
       return (
         <p className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-present-ink">
           <CheckCircle2 className="w-4 h-4 shrink-0 text-present" aria-hidden="true" />
-          <span>{label}</span>
+          <span>{info.label}</span>
         </p>
       );
     }
-    if (canMiss === 0) {
+    if (info.kind === 'zero') {
       return (
         <p className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-late-ink">
           <AlertTriangle className="w-4 h-4 shrink-0 text-late" aria-hidden="true" />
-          <span>{t.dashboard.canMissZero.replace('{threshold}', String(threshold))}</span>
+          <span>{info.label}</span>
         </p>
       );
     }
-    const needed = Math.ceil((threshold * countable - 100 * attended) / (100 - threshold));
-    const recoverLabel =
-      needed === 1
-        ? t.dashboard.recoverOne.replace('{threshold}', String(threshold))
-        : t.dashboard.recoverMany
-            .replace('{threshold}', String(threshold))
-            .replace('{n}', String(needed));
     return (
       <p className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-absent-ink">
         <TrendingDown className="w-4 h-4 shrink-0 text-absent" aria-hidden="true" />
-        <span>{recoverLabel}</span>
+        <span>{info.label}</span>
       </p>
     );
   };
 
   return (
-    <>
+    <div className="space-y-6">
       <div className="grid lg:grid-cols-12 gap-5 items-stretch">
-        {/* Hero Scan Tile */}
-        <BentoCard
-          variant="hero"
-          className="lg:col-span-7 p-6 flex flex-col justify-between gap-5 rc-bg-grid rc-hero-glow"
+        {/* Solid Color-Block Hero: Miss Buffer / Classes to Recover FIRST, then Scan to check in */}
+        <div
+          className={`lg:col-span-7 p-6 rounded-[20px] flex flex-col justify-between gap-6 rc-shadow-card ${
+            isHeroUrgent
+              ? 'bg-absent-soft text-absent-ink border border-absent/35'
+              : 'bg-violet text-white'
+          }`}
         >
           <div className="space-y-2.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-violet-soft border border-violet/25 text-violet-ink text-[13px] font-bold">
-              <QrCode className="w-4 h-4" aria-hidden="true" />
-              <span>{t.nav.checkin}</span>
-            </div>
-            <h2 className="font-display text-[26px] sm:text-[30px] font-extrabold text-ink leading-tight">
-              {t.dashboard.scanToCheckIn}
-            </h2>
-            <p className="text-[15px] text-ink-muted max-w-xl leading-relaxed">
-              {t.dashboard.studentScanDesc}
+            <p
+              className={`text-[13px] font-bold ${
+                isHeroUrgent ? 'text-absent-ink' : 'text-white/80'
+              }`}
+            >
+              {t.dashboard.missBufferHeroLabel} · {heroBuffer.subject}
+            </p>
+            {heroBuffer.info ? (
+              <h2
+                className={`font-display text-[26px] sm:text-[32px] font-extrabold leading-tight ${
+                  isHeroUrgent ? 'text-ink' : 'text-white'
+                }`}
+              >
+                {heroBuffer.info.label}
+              </h2>
+            ) : (
+              <h2
+                className={`font-display text-[26px] sm:text-[32px] font-extrabold leading-tight ${
+                  isHeroUrgent ? 'text-ink' : 'text-white'
+                }`}
+              >
+                {t.dashboard.missBufferBuilding.replace('{count}', String(studentOverall.countable))}
+              </h2>
+            )}
+            <p
+              className={`text-[15px] max-w-xl leading-relaxed ${
+                isHeroUrgent ? 'text-ink-muted' : 'text-white/85'
+              }`}
+            >
+              {studentNextClass
+                ? `${t.dashboard.upcomingClassToday}: ${studentNextClass.className} · ${studentNextClass.startTime}–${studentNextClass.endTime} · ${t.common.room} ${studentNextClass.roomCode}`
+                : t.dashboard.noUpcomingToday}
             </p>
           </div>
 
-          <div className="space-y-3">
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <Button
-                size="lg"
-                onClick={() => onNavigate('checkin')}
-                className="min-h-[54px] sm:flex-1 text-[16px]"
-              >
-                <QrCode className="w-5 h-5" />
-                <span>{t.dashboard.scanToCheckIn}</span>
-              </Button>
-              <Button
-                variant="secondary"
-                size="lg"
-                onClick={() => onNavigate('leave')}
-                className="min-h-[54px]"
-              >
-                <FileCheck2 className="w-4 h-4" />
-                <span>{t.leave.newRequest}</span>
-              </Button>
-            </div>
-
-            <div className="p-3.5 rounded-[14px] bg-surface border border-line flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <CalendarClock className="w-5 h-5 text-violet shrink-0" aria-hidden="true" />
-                <div className="min-w-0">
-                  <p className="text-[13px] font-semibold text-ink-muted">
-                    {t.dashboard.upcomingClassToday}
-                  </p>
-                  {studentNextClass ? (
-                    <p className="text-[14px] font-bold text-ink truncate tabular-nums">
-                      {studentNextClass.className} · {studentNextClass.startTime}–{studentNextClass.endTime} ·{' '}
-                      {t.common.room} {studentNextClass.roomCode}
-                    </p>
-                  ) : (
-                    <p className="text-[14px] font-medium text-ink-muted">{t.dashboard.noUpcomingToday}</p>
-                  )}
-                </div>
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => onNavigate('timetable')}>
-                <Calendar className="w-4 h-4" />
-                <span>{t.dashboard.viewTimetable}</span>
-              </Button>
-            </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              variant={isHeroUrgent ? 'primary' : 'lime'}
+              size="lg"
+              onClick={() => onNavigate('checkin')}
+              className="min-h-[52px] w-full sm:w-auto text-[16px] px-7"
+            >
+              <QrCode className="w-5 h-5" />
+              <span>{t.dashboard.scanToCheckIn}</span>
+            </Button>
+            <button
+              type="button"
+              onClick={() => onNavigate('leave')}
+              className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 text-[14px] font-semibold underline underline-offset-4 cursor-pointer ${
+                isHeroUrgent ? 'text-ink hover:text-violet-ink' : 'text-white/90 hover:text-white'
+              }`}
+            >
+              <FileCheck2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t.leave.newRequest}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('timetable')}
+              className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 text-[14px] font-semibold underline underline-offset-4 cursor-pointer ${
+                isHeroUrgent ? 'text-ink hover:text-violet-ink' : 'text-white/90 hover:text-white'
+              }`}
+            >
+              <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t.dashboard.viewTimetable}</span>
+            </button>
           </div>
-        </BentoCard>
+        </div>
 
-        {/* Overall Attendance Ring Tile */}
+        {/* Overall Attendance Summary (clean hairline rows, no nested boxes) */}
         <BentoCard className="lg:col-span-5 p-6 flex flex-col justify-between gap-4">
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -174,10 +226,10 @@ export const StudentDashboard: React.FC<{
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center gap-5 py-1">
+          <div className="flex items-center gap-5 py-1">
             <RingGauge
               value={studentOverall.rate}
-              size={126}
+              size={118}
               strokeWidth={11}
               tone={
                 studentOverall.rate === null
@@ -186,39 +238,39 @@ export const StudentDashboard: React.FC<{
                     ? 'absent'
                     : 'present'
               }
-              sublabel={`${studentOverall.present + studentOverall.late}/${studentOverall.countable}`}
+              sublabel={`${overallAttended}/${studentOverall.countable}`}
             />
-            <div className="grid grid-cols-2 gap-2.5 w-full flex-1">
-              <div className="p-3 rounded-[12px] bg-present-soft/70 border border-present/20">
-                <span className="block text-[12px] font-semibold text-present-ink">{t.status.present}</span>
-                <span className="font-display text-[22px] font-extrabold text-present-ink tabular-nums">
+            <dl className="flex-1 divide-y divide-line text-[14px]">
+              <div className="py-1.5 flex items-center justify-between gap-2">
+                <dt className="font-medium text-ink-muted">{t.status.present}</dt>
+                <dd className="font-display text-[19px] font-extrabold text-present-ink tabular-nums">
                   {studentOverall.present}
-                </span>
+                </dd>
               </div>
-              <div className="p-3 rounded-[12px] bg-late-soft/70 border border-late/20">
-                <span className="block text-[12px] font-semibold text-late-ink">{t.status.late}</span>
-                <span className="font-display text-[22px] font-extrabold text-late-ink tabular-nums">
+              <div className="py-1.5 flex items-center justify-between gap-2">
+                <dt className="font-medium text-ink-muted">{t.status.late}</dt>
+                <dd className="font-display text-[19px] font-extrabold text-late-ink tabular-nums">
                   {studentOverall.late}
-                </span>
+                </dd>
               </div>
-              <div className="p-3 rounded-[12px] bg-absent-soft/70 border border-absent/20">
-                <span className="block text-[12px] font-semibold text-absent-ink">{t.status.absent}</span>
-                <span className="font-display text-[22px] font-extrabold text-absent-ink tabular-nums">
+              <div className="py-1.5 flex items-center justify-between gap-2">
+                <dt className="font-medium text-ink-muted">{t.status.absent}</dt>
+                <dd className="font-display text-[19px] font-extrabold text-absent-ink tabular-nums">
                   {studentOverall.absent}
-                </span>
+                </dd>
               </div>
-              <div className="p-3 rounded-[12px] bg-leave-soft/70 border border-leave/20">
-                <span className="block text-[12px] font-semibold text-leave-ink">{t.status.leave}</span>
-                <span className="font-display text-[22px] font-extrabold text-leave-ink tabular-nums">
+              <div className="py-1.5 flex items-center justify-between gap-2">
+                <dt className="font-medium text-ink-muted">{t.status.leave}</dt>
+                <dd className="font-display text-[19px] font-extrabold text-leave-ink tabular-nums">
                   {studentOverall.leave}
-                </span>
+                </dd>
               </div>
-            </div>
+            </dl>
           </div>
         </BentoCard>
       </div>
 
-      {/* Attendance Per Subject + Miss Buffer Bento Grid */}
+      {/* Attendance Per Subject + Miss Buffer (clean hairline rows instead of nested cards) */}
       <BentoCard className="p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-[20px] font-bold text-ink">
@@ -241,14 +293,11 @@ export const StudentDashboard: React.FC<{
             }
           />
         ) : (
-          <div className="grid md:grid-cols-2 gap-4">
+          <div className="divide-y divide-line">
             {studentSubjectRates.map((s) => {
               const isBelow = s.rate !== null && s.rate < threshold;
               return (
-                <div
-                  key={s.classId}
-                  className="p-4 rounded-[16px] border border-line bg-surface-subtle/70 space-y-3"
-                >
+                <div key={s.classId} className="py-4 first:pt-1 last:pb-1 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-display font-bold text-[17px] text-ink leading-snug">
@@ -276,7 +325,7 @@ export const StudentDashboard: React.FC<{
                     </div>
                   </div>
 
-                  <div className="h-2.5 rounded-full bg-surface border border-line overflow-hidden">
+                  <div className="h-2 rounded-full bg-surface-subtle overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
                         s.rate === null ? 'bg-unmarked' : isBelow ? 'bg-absent' : 'bg-present'
@@ -299,6 +348,6 @@ export const StudentDashboard: React.FC<{
           </div>
         )}
       </BentoCard>
-    </>
+    </div>
   );
 };

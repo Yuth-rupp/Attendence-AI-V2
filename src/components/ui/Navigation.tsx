@@ -238,7 +238,7 @@ export const CommandPalette: React.FC<{
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl rc-glass border border-line-strong rounded-[20px] rc-shadow-float overflow-hidden rc-animate-confirm">
+      <div className="w-full max-w-xl bg-surface border border-line-strong rounded-[20px] rc-shadow-float overflow-hidden rc-animate-confirm">
         <div className="flex items-center gap-3 px-4 border-b border-line">
           <Search className="w-5 h-5 text-ink-muted shrink-0" aria-hidden="true" />
           <input

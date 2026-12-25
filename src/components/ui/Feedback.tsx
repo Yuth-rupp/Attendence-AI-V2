@@ -13,13 +13,16 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  CloudOff,
   Info,
+  Loader2,
   RefreshCw,
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { translations } from '../../i18n/translations';
 import { reportClientError } from '../../lib/api';
+import type { SaveStatus } from '../../lib/reliability';
 import { Button, Card } from './Primitives';
 
 export interface ToastItem {
@@ -289,22 +292,133 @@ export const SuccessBanner: React.FC<{ message: string }> = ({ message }) => (
   </div>
 );
 
+export const SaveStateIndicator: React.FC<{
+  status: SaveStatus;
+  onRetry?: () => void;
+  className?: string;
+}> = ({ status, onRetry, className = '' }) => {
+  const { t } = useLanguage();
+  if (status === 'idle') return null;
+
+  if (status === 'saving') {
+    return (
+      <span
+        role="status"
+        className={`inline-flex items-center gap-1.5 text-[13px] font-semibold text-violet-ink ${className}`}
+      >
+        <Loader2 className="w-3.5 h-3.5 animate-spin text-violet" aria-hidden="true" />
+        <span>{t.reliability.saving}</span>
+      </span>
+    );
+  }
+  if (status === 'saved') {
+    return (
+      <span
+        role="status"
+        className={`inline-flex items-center gap-1.5 text-[13px] font-semibold text-present-ink ${className}`}
+      >
+        <CheckCircle2 className="w-3.5 h-3.5 text-present" aria-hidden="true" />
+        <span>{t.reliability.saved}</span>
+      </span>
+    );
+  }
+  if (status === 'saved_local') {
+    return (
+      <span
+        role="status"
+        className={`inline-flex items-center gap-1.5 text-[13px] font-semibold text-late-ink ${className}`}
+      >
+        <CloudOff className="w-3.5 h-3.5 text-late" aria-hidden="true" />
+        <span>{t.reliability.savedOnDevice}</span>
+      </span>
+    );
+  }
+  return (
+    <span
+      role="alert"
+      className={`inline-flex items-center gap-2 text-[13px] font-semibold text-absent-ink ${className}`}
+    >
+      <AlertCircle className="w-3.5 h-3.5 text-absent shrink-0" aria-hidden="true" />
+      <span>{t.reliability.saveFailed}</span>
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="underline font-bold hover:opacity-80 cursor-pointer min-h-[32px] px-1"
+        >
+          {t.reliability.retrySave}
+        </button>
+      )}
+    </span>
+  );
+};
+
+export const PartialDataBanner: React.FC<{
+  count: number;
+  label: string;
+  hasMore: boolean;
+  loading?: boolean;
+  onLoadMore: () => void;
+}> = ({ count, label, hasMore, loading = false, onLoadMore }) => {
+  const { t } = useLanguage();
+  if (!hasMore) return null;
+  return (
+    <div
+      role="status"
+      className="no-print flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-[14px] bg-late-soft border border-late/35 text-late-ink text-[14px]"
+    >
+      <div className="flex items-center gap-2 font-medium">
+        <Info className="w-4 h-4 shrink-0 text-late" aria-hidden="true" />
+        <span>
+          {t.reliability.partialDataNotice
+            .replace('{count}', String(count))
+            .replace('{label}', label)}
+        </span>
+      </div>
+      <Button variant="secondary" size="sm" onClick={onLoadMore} disabled={loading}>
+        {loading ? (
+          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+        ) : (
+          <RefreshCw className="w-4 h-4" aria-hidden="true" />
+        )}
+        <span>{loading ? t.reliability.loadingMore : t.reliability.loadMore}</span>
+      </Button>
+    </div>
+  );
+};
+
+interface ErrorBoundaryProps {
+  children: ReactNode;
+  inline?: boolean;
+  screenName?: string;
+  resetKey?: string | number;
+}
+
 interface ErrorBoundaryState {
   hasError: boolean;
 }
 
-export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { hasError: false };
 
   static getDerivedStateFromError(): ErrorBoundaryState {
     return { hasError: true };
   }
 
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
   componentDidCatch(error: Error, info: ErrorInfo) {
+    const route = this.props.screenName
+      ? `${window.location.pathname}#${this.props.screenName}`
+      : window.location.pathname;
     void reportClientError(
       'REACT_BOUNDARY',
       `${error.name}: ${error.message} | ${info.componentStack?.slice(0, 120) ?? ''}`,
-      window.location.pathname
+      route
     );
   }
 
@@ -318,16 +432,39 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
         // default to en
       }
       const copy = translations[lang].common;
+      const rel = translations[lang].reliability;
+
+      if (this.props.inline) {
+        return (
+          <Card className="p-8 text-center space-y-4 max-w-lg mx-auto my-6">
+            <div className="w-12 h-12 mx-auto rounded-[14px] bg-absent-soft text-absent flex items-center justify-center border border-absent/30">
+              <AlertTriangle className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <h2 className="font-display text-[20px] font-bold text-ink">{rel.screenErrorTitle}</h2>
+            <p className="text-[15px] text-ink-muted">{rel.screenErrorBody}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => this.setState({ hasError: false })}>
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                {rel.tryAgain}
+              </Button>
+              <Button variant="secondary" onClick={() => window.location.reload()}>
+                {copy.reloadApp}
+              </Button>
+            </div>
+          </Card>
+        );
+      }
+
       return (
         <div className="min-h-screen flex items-center justify-center p-6 bg-paper">
           <Card className="max-w-md w-full p-6 text-center space-y-4">
             <div className="w-12 h-12 mx-auto rounded-[14px] bg-absent-soft text-absent flex items-center justify-center border border-absent/30">
-              <AlertTriangle className="w-6 h-6" />
+              <AlertTriangle className="w-6 h-6" aria-hidden="true" />
             </div>
             <h1 className="font-display text-[20px] font-bold text-ink">{copy.somethingWentWrong}</h1>
             <p className="text-[15px] text-ink-muted">{copy.unexpectedErrorBody}</p>
             <Button onClick={() => window.location.reload()}>
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className="w-4 h-4" aria-hidden="true" />
               {copy.reloadApp}
             </Button>
           </Card>

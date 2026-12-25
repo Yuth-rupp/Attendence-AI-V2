@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
@@ -11,9 +12,12 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
+  type DocumentSnapshot,
   type QueryConstraint,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -38,6 +42,30 @@ import type {
   UserProfile,
 } from '../types/models';
 import { getAuthoritativeNow, saveBlobFile, type ServerTimeInfo } from './api';
+import {
+  assertAtomicLeaveSize,
+  executeChunkedSessionSubmit,
+  slicePageResult,
+  type PendingRecordWrite,
+  type SubmitOrchestrationResult,
+} from './reliability';
+
+export const PAGE_LIMITS = {
+  sessions: 100,
+  records: 400,
+  leaveRequests: 100,
+  notifications: 50,
+  auditLogs: 100,
+} as const;
+
+export type PaginatedKey = keyof typeof PAGE_LIMITS;
+
+export type PartialDataFlags = Record<PaginatedKey, boolean>;
+export type CursorMap = Partial<Record<PaginatedKey, DocumentSnapshot | null>>;
+
+export interface DataLoadOptions {
+  semesterId?: string;
+}
 
 export const DEFAULT_SETTINGS: SystemSettings = {
   lowAttendanceThreshold: 80,
@@ -74,7 +102,10 @@ export async function writeAuditLog(
     createdAt: clock.iso,
   };
   try {
-    const ref = await addDoc(collection(db, 'auditLogs'), payload);
+    const ref = await addDoc(collection(db, 'auditLogs'), {
+      ...payload,
+      createdAt: serverTimestamp(),
+    });
     return { id: ref.id, ...payload };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, 'auditLogs');
@@ -123,6 +154,44 @@ async function listCollection<T>(colName: string, constraints: QueryConstraint[]
   }
 }
 
+interface PagedFetchResult<T> {
+  items: T[];
+  hasMore: boolean;
+  lastCursor: DocumentSnapshot | null;
+}
+
+async function fetchPagedCollection<T>(
+  colName: string,
+  baseConstraints: QueryConstraint[],
+  orderField: string,
+  pageSize: number,
+  cursor?: DocumentSnapshot | null
+): Promise<PagedFetchResult<T>> {
+  try {
+    const constraints: QueryConstraint[] = [
+      ...baseConstraints,
+      orderBy(orderField, 'desc'),
+      orderBy(documentId(), 'desc'),
+    ];
+    if (cursor) {
+      constraints.push(startAfter(cursor));
+    }
+    constraints.push(limit(pageSize + 1));
+    const snap = await getDocs(query(collection(db, colName), ...constraints));
+    const { items: docsSlice, hasMore } = slicePageResult(snap.docs, pageSize);
+    const items = docsSlice.map(
+      (d) => ({ id: d.id, ...normalizeDocTimestamps(d.data() as Record<string, unknown>) }) as T
+    );
+    return {
+      items,
+      hasMore,
+      lastCursor: docsSlice.length > 0 ? docsSlice[docsSlice.length - 1] : null,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colName);
+  }
+}
+
 export async function fetchSystemSettings(): Promise<SystemSettings> {
   try {
     const snap = await getDoc(doc(db, 'settings', 'system'));
@@ -153,8 +222,11 @@ export async function saveSystemSettings(actor: UserProfile, next: SystemSetting
   }
 }
 
-export async function loadRoleScopedData(user: UserProfile) {
+export async function loadRoleScopedData(user: UserProfile, options: DataLoadOptions = {}) {
   const email = user.email.toLowerCase();
+  const semesterId = options.semesterId?.trim() || '';
+  const semFilter = semesterId ? [where('semesterId', '==', semesterId)] : [];
+
   const [departments, subjects, academicYears, semesters, rooms, holidays, settings] = await Promise.all([
     listCollection<Department>('departments', [limit(100)]),
     listCollection<Subject>('subjects', [limit(200)]),
@@ -175,84 +247,151 @@ export async function loadRoleScopedData(user: UserProfile) {
   let leaveRequests: LeaveRequest[] = [];
   let auditLogs: AuditLogEntry[] = [];
 
+  const partialFlags: PartialDataFlags = {
+    sessions: false,
+    records: false,
+    leaveRequests: false,
+    notifications: false,
+    auditLogs: false,
+  };
+  const cursors: CursorMap = {};
+
   if (user.role === 'admin') {
-    [users, invites, classes, enrolments, timetableEntries, sessions, records, leaveRequests, auditLogs] =
-      await Promise.all([
-        listCollection<UserProfile>('users', [limit(500)]),
-        listCollection<UserInvite>('invites', [limit(500)]),
-        listCollection<ClassSection>('classes', [limit(300)]),
-        listCollection<Enrolment>('enrolments', [limit(1000)]),
-        listCollection<TimetableEntry>('timetableEntries', [limit(500)]),
-        listCollection<AttendanceSession>('sessions', [limit(400)]),
-        listCollection<AttendanceRecord>('attendanceRecords', [limit(1500)]),
-        listCollection<LeaveRequest>('leaveRequests', [limit(300)]),
-        listCollection<AuditLogEntry>('auditLogs', [orderBy('createdAt', 'desc'), limit(250)]),
-      ]);
+    const [u, inv, cls, enr, tt, sessPage, recPage, lrPage, logPage] = await Promise.all([
+      listCollection<UserProfile>('users', [limit(500)]),
+      listCollection<UserInvite>('invites', [limit(500)]),
+      listCollection<ClassSection>('classes', [limit(300)]),
+      listCollection<Enrolment>('enrolments', [limit(1000)]),
+      listCollection<TimetableEntry>('timetableEntries', [limit(500)]),
+      fetchPagedCollection<AttendanceSession>('sessions', semFilter, 'date', PAGE_LIMITS.sessions),
+      fetchPagedCollection<AttendanceRecord>('attendanceRecords', [], 'date', PAGE_LIMITS.records),
+      fetchPagedCollection<LeaveRequest>('leaveRequests', [], 'createdAt', PAGE_LIMITS.leaveRequests),
+      fetchPagedCollection<AuditLogEntry>('auditLogs', [], 'createdAt', PAGE_LIMITS.auditLogs),
+    ]);
+    users = u;
+    invites = inv;
+    classes = cls;
+    enrolments = enr;
+    timetableEntries = tt;
+    sessions = sessPage.items;
+    records = recPage.items;
+    leaveRequests = lrPage.items;
+    auditLogs = logPage.items;
+    partialFlags.sessions = sessPage.hasMore;
+    partialFlags.records = recPage.hasMore;
+    partialFlags.leaveRequests = lrPage.hasMore;
+    partialFlags.auditLogs = logPage.hasMore;
+    cursors.sessions = sessPage.lastCursor;
+    cursors.records = recPage.lastCursor;
+    cursors.leaveRequests = lrPage.lastCursor;
+    cursors.auditLogs = logPage.lastCursor;
   } else if (user.role === 'hod') {
     const deptFilter = where('departmentId', '==', user.departmentId || '__none__');
-    [users, classes, enrolments, timetableEntries, sessions, records, leaveRequests] = await Promise.all([
+    const [u, cls, enr, tt, sessPage, recPage, lrPage] = await Promise.all([
       listCollection<UserProfile>('users', [deptFilter, limit(300)]),
       listCollection<ClassSection>('classes', [deptFilter, limit(200)]),
       listCollection<Enrolment>('enrolments', [deptFilter, limit(800)]),
       listCollection<TimetableEntry>('timetableEntries', [deptFilter, limit(300)]),
-      listCollection<AttendanceSession>('sessions', [deptFilter, limit(300)]),
-      listCollection<AttendanceRecord>('attendanceRecords', [deptFilter, limit(1000)]),
-      listCollection<LeaveRequest>('leaveRequests', [deptFilter, limit(250)]),
+      fetchPagedCollection<AttendanceSession>('sessions', [deptFilter, ...semFilter], 'date', PAGE_LIMITS.sessions),
+      fetchPagedCollection<AttendanceRecord>('attendanceRecords', [deptFilter], 'date', PAGE_LIMITS.records),
+      fetchPagedCollection<LeaveRequest>('leaveRequests', [deptFilter], 'createdAt', PAGE_LIMITS.leaveRequests),
     ]);
+    users = u;
+    classes = cls;
+    enrolments = enr;
+    timetableEntries = tt;
+    sessions = sessPage.items;
+    records = recPage.items;
+    leaveRequests = lrPage.items;
+    partialFlags.sessions = sessPage.hasMore;
+    partialFlags.records = recPage.hasMore;
+    partialFlags.leaveRequests = lrPage.hasMore;
+    cursors.sessions = sessPage.lastCursor;
+    cursors.records = recPage.lastCursor;
+    cursors.leaveRequests = lrPage.lastCursor;
   } else if (user.role === 'lecturer') {
+    const lecFilter = where('lecturerUid', '==', user.uid);
+    const subFilter = where('substituteUid', '==', user.uid);
     const [
       staffUsers,
       ownClasses,
       ownEnrolments,
       ownTimetable,
-      ownSessions,
-      subSessions,
-      ownRecords,
-      subRecords,
-      ownLeave,
+      ownSessPage,
+      subSessPage,
+      ownRecPage,
+      subRecPage,
+      ownLeavePage,
     ] = await Promise.all([
       listCollection<UserProfile>('users', [where('role', 'in', ['student', 'class_monitor', 'lecturer']), limit(300)]),
-      listCollection<ClassSection>('classes', [where('lecturerUid', '==', user.uid), limit(100)]),
-      listCollection<Enrolment>('enrolments', [where('lecturerUid', '==', user.uid), limit(500)]),
-      listCollection<TimetableEntry>('timetableEntries', [where('lecturerUid', '==', user.uid), limit(150)]),
-      listCollection<AttendanceSession>('sessions', [where('lecturerUid', '==', user.uid), limit(250)]),
-      listCollection<AttendanceSession>('sessions', [where('substituteUid', '==', user.uid), limit(100)]),
-      listCollection<AttendanceRecord>('attendanceRecords', [where('lecturerUid', '==', user.uid), limit(1000)]),
-      listCollection<AttendanceRecord>('attendanceRecords', [where('substituteUid', '==', user.uid), limit(400)]),
-      listCollection<LeaveRequest>('leaveRequests', [where('lecturerUid', '==', user.uid), limit(200)]),
+      listCollection<ClassSection>('classes', [lecFilter, limit(100)]),
+      listCollection<Enrolment>('enrolments', [lecFilter, limit(500)]),
+      listCollection<TimetableEntry>('timetableEntries', [lecFilter, limit(150)]),
+      fetchPagedCollection<AttendanceSession>('sessions', [lecFilter, ...semFilter], 'date', PAGE_LIMITS.sessions),
+      fetchPagedCollection<AttendanceSession>('sessions', [subFilter, ...semFilter], 'date', PAGE_LIMITS.sessions),
+      fetchPagedCollection<AttendanceRecord>('attendanceRecords', [lecFilter], 'date', PAGE_LIMITS.records),
+      fetchPagedCollection<AttendanceRecord>('attendanceRecords', [subFilter], 'date', PAGE_LIMITS.records),
+      fetchPagedCollection<LeaveRequest>('leaveRequests', [lecFilter], 'createdAt', PAGE_LIMITS.leaveRequests),
     ]);
     users = staffUsers;
     classes = ownClasses;
     enrolments = ownEnrolments;
     timetableEntries = ownTimetable;
     const sessionMap = new Map<string, AttendanceSession>();
-    for (const s of [...ownSessions, ...subSessions]) sessionMap.set(s.id, s);
+    for (const s of [...ownSessPage.items, ...subSessPage.items]) sessionMap.set(s.id, s);
     sessions = Array.from(sessionMap.values());
     const recMap = new Map<string, AttendanceRecord>();
-    for (const r of [...ownRecords, ...subRecords]) recMap.set(r.id, r);
+    for (const r of [...ownRecPage.items, ...subRecPage.items]) recMap.set(r.id, r);
     records = Array.from(recMap.values());
-    leaveRequests = ownLeave;
+    leaveRequests = ownLeavePage.items;
+    partialFlags.sessions = ownSessPage.hasMore || subSessPage.hasMore;
+    partialFlags.records = ownRecPage.hasMore || subRecPage.hasMore;
+    partialFlags.leaveRequests = ownLeavePage.hasMore;
+    cursors.sessions = ownSessPage.lastCursor;
+    cursors.records = ownRecPage.lastCursor;
+    cursors.leaveRequests = ownLeavePage.lastCursor;
   } else if (user.role === 'class_monitor') {
-    [classes, enrolments, sessions, records] = await Promise.all([
-      listCollection<ClassSection>('classes', [where('monitorUid', '==', user.uid), limit(50)]),
-      listCollection<Enrolment>('enrolments', [where('monitorUid', '==', user.uid), limit(300)]),
-      listCollection<AttendanceSession>('sessions', [where('monitorUid', '==', user.uid), limit(150)]),
-      listCollection<AttendanceRecord>('attendanceRecords', [where('monitorUid', '==', user.uid), limit(500)]),
+    const monFilter = where('monitorUid', '==', user.uid);
+    const [cls, enr, sessPage, recPage] = await Promise.all([
+      listCollection<ClassSection>('classes', [monFilter, limit(50)]),
+      listCollection<Enrolment>('enrolments', [monFilter, limit(300)]),
+      fetchPagedCollection<AttendanceSession>('sessions', [monFilter, ...semFilter], 'date', PAGE_LIMITS.sessions),
+      fetchPagedCollection<AttendanceRecord>('attendanceRecords', [monFilter], 'date', PAGE_LIMITS.records),
     ]);
+    classes = cls;
+    enrolments = enr;
+    sessions = sessPage.items;
+    records = recPage.items;
+    partialFlags.sessions = sessPage.hasMore;
+    partialFlags.records = recPage.hasMore;
+    cursors.sessions = sessPage.lastCursor;
+    cursors.records = recPage.lastCursor;
   } else {
     // Student: strictly own enrolments, own attendance records, own leave requests
-    [enrolments, records, leaveRequests] = await Promise.all([
+    const [enr, recPage, lrPage] = await Promise.all([
       listCollection<Enrolment>('enrolments', [where('studentEmail', '==', email), limit(50)]),
-      listCollection<AttendanceRecord>('attendanceRecords', [where('studentEmail', '==', email), limit(500)]),
-      listCollection<LeaveRequest>('leaveRequests', [where('studentUid', '==', user.uid), limit(100)]),
+      fetchPagedCollection<AttendanceRecord>('attendanceRecords', [where('studentEmail', '==', email)], 'date', PAGE_LIMITS.records),
+      fetchPagedCollection<LeaveRequest>('leaveRequests', [where('studentUid', '==', user.uid)], 'createdAt', PAGE_LIMITS.leaveRequests),
     ]);
+    enrolments = enr;
+    records = recPage.items;
+    leaveRequests = lrPage.items;
+    partialFlags.records = recPage.hasMore;
+    partialFlags.leaveRequests = lrPage.hasMore;
+    cursors.records = recPage.lastCursor;
+    cursors.leaveRequests = lrPage.lastCursor;
   }
 
-  const notifications = await listCollection<AppNotification>('notifications', [
-    where('recipientUid', '==', user.uid),
-    limit(100),
-  ]);
+  const notifPage = await fetchPagedCollection<AppNotification>(
+    'notifications',
+    [where('recipientUid', '==', user.uid)],
+    'createdAt',
+    PAGE_LIMITS.notifications
+  );
+  partialFlags.notifications = notifPage.hasMore;
+  cursors.notifications = notifPage.lastCursor;
 
+  const notifications = notifPage.items;
   notifications.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   sessions.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
   records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -276,7 +415,63 @@ export async function loadRoleScopedData(user: UserProfile) {
     notifications,
     auditLogs,
     settings,
+    partialFlags,
+    cursors,
   };
+}
+
+export async function loadNextCollectionPage<T>(
+  user: UserProfile,
+  key: PaginatedKey,
+  cursor: DocumentSnapshot | null,
+  options: DataLoadOptions = {}
+): Promise<PagedFetchResult<T>> {
+  if (!cursor) return { items: [], hasMore: false, lastCursor: null };
+  const email = user.email.toLowerCase();
+  const semFilter = options.semesterId?.trim() ? [where('semesterId', '==', options.semesterId.trim())] : [];
+
+  if (key === 'notifications') {
+    return fetchPagedCollection<T>('notifications', [where('recipientUid', '==', user.uid)], 'createdAt', PAGE_LIMITS.notifications, cursor);
+  }
+  if (key === 'auditLogs' && user.role === 'admin') {
+    return fetchPagedCollection<T>('auditLogs', [], 'createdAt', PAGE_LIMITS.auditLogs, cursor);
+  }
+  if (key === 'sessions') {
+    const base: QueryConstraint[] =
+      user.role === 'admin'
+        ? semFilter
+        : user.role === 'hod'
+          ? [where('departmentId', '==', user.departmentId || '__none__'), ...semFilter]
+          : user.role === 'lecturer'
+            ? [where('lecturerUid', '==', user.uid), ...semFilter]
+            : [where('monitorUid', '==', user.uid), ...semFilter];
+    return fetchPagedCollection<T>('sessions', base, 'date', PAGE_LIMITS.sessions, cursor);
+  }
+  if (key === 'records') {
+    const base: QueryConstraint[] =
+      user.role === 'admin'
+        ? []
+        : user.role === 'hod'
+          ? [where('departmentId', '==', user.departmentId || '__none__')]
+          : user.role === 'lecturer'
+            ? [where('lecturerUid', '==', user.uid)]
+            : user.role === 'class_monitor'
+              ? [where('monitorUid', '==', user.uid)]
+              : [where('studentEmail', '==', email)];
+    return fetchPagedCollection<T>('attendanceRecords', base, 'date', PAGE_LIMITS.records, cursor);
+  }
+  if (key === 'leaveRequests') {
+    const base: QueryConstraint[] =
+      user.role === 'admin'
+        ? []
+        : user.role === 'hod'
+          ? [where('departmentId', '==', user.departmentId || '__none__')]
+          : user.role === 'lecturer'
+            ? [where('lecturerUid', '==', user.uid)]
+            : [where('studentUid', '==', user.uid)];
+    return fetchPagedCollection<T>('leaveRequests', base, 'createdAt', PAGE_LIMITS.leaveRequests, cursor);
+  }
+  return { items: [], hasMore: false, lastCursor: null };
 }
 
 export async function saveInvite(
@@ -548,6 +743,222 @@ export async function upsertAttendanceRecordWithVersion(
   }
 }
 
+/**
+ * Atomically persists attendance marks in safe writeBatch chunks (<= 12 records/batch
+ * to stay beneath Firestore's 20-document rules lookup limit). The session doc is marked
+ * 'submitted' with version+1 and audited ONLY in the final batch chunk.
+ * Re-reads live records before writing so retrying after a disconnect skips already-saved
+ * chunks and detects concurrent edits via optimistic concurrency checks.
+ */
+export async function submitSessionAtomically(
+  actor: UserProfile,
+  session: AttendanceSession,
+  writes: PendingRecordWrite[],
+  finalizeStatus: 'draft' | 'submitted' | undefined,
+  clock: ServerTimeInfo = getAuthoritativeNow()
+): Promise<SubmitOrchestrationResult> {
+  // Fetch live session doc & live session records to detect concurrency conflicts and support safe retries
+  const sessionRef = doc(db, 'sessions', session.id);
+  const [liveSessionSnap, liveRecords] = await Promise.all([
+    getDoc(sessionRef),
+    fetchSessionRecordsOnce(session, actor),
+  ]);
+
+  if (!liveSessionSnap.exists()) {
+    throw new Error('This session no longer exists on the server.');
+  }
+
+  const liveSessionVersion = Number(liveSessionSnap.data().version ?? 1);
+  const liveRecordsById = new Map<
+    string,
+    { version: number; status: AttendanceRecord['status']; method: AttendanceRecord['method'] }
+  >();
+  for (const r of liveRecords) {
+    liveRecordsById.set(r.id, { version: r.version, status: r.status, method: r.method });
+  }
+  const existingFullById = new Map<string, AttendanceRecord>();
+  for (const r of liveRecords) {
+    existingFullById.set(r.id, r);
+  }
+
+  return executeChunkedSessionSubmit({
+    writes,
+    expectedSessionVersion: session.version,
+    liveSessionVersion,
+    liveRecordsById,
+    finalizeStatus,
+    commitChunk: async (chunk, nextSessionVersion) => {
+      const batch = writeBatch(db);
+      for (const w of chunk.items) {
+        const ref = doc(db, 'attendanceRecords', w.recordId);
+        const live = existingFullById.get(w.recordId);
+        const payload: Omit<AttendanceRecord, 'id'> = {
+          sessionId: session.id,
+          classId: session.classId,
+          className: session.className,
+          subjectId: session.subjectId,
+          subjectName: session.subjectName,
+          departmentId: session.departmentId,
+          date: session.date,
+          lecturerUid: session.lecturerUid,
+          substituteUid: session.substituteUid ?? '',
+          monitorUid: session.monitorUid ?? '',
+          studentUid: w.studentUid,
+          studentEmail: w.studentEmail.toLowerCase(),
+          studentName: w.studentName,
+          studentCode: w.studentCode,
+          status: w.status,
+          method: w.method,
+          checkedInAt: live?.checkedInAt ?? w.existing?.checkedInAt ?? '',
+          markedByUid: actor.uid,
+          correctionReason: w.correctionReason ?? '',
+          version: live ? live.version + 1 : 1,
+          updatedAt: clock.iso,
+        };
+        if (live) {
+          batch.update(ref, payload);
+        } else {
+          batch.set(ref, payload);
+        }
+        if (session.status === 'submitted' || w.correctionReason) {
+          const auditRef = doc(collection(db, 'auditLogs'));
+          batch.set(auditRef, {
+            actorUid: actor.uid,
+            actorEmail: actor.email.toLowerCase(),
+            actorRole: actor.role,
+            action: 'ATTENDANCE_CORRECTION',
+            targetCollection: 'attendanceRecords',
+            targetId: w.recordId,
+            oldValue: live?.status ?? w.existing?.status ?? 'none',
+            newValue: w.status,
+            reason: w.correctionReason || 'Post-submission update',
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+
+      if (chunk.isFinalChunk && finalizeStatus === 'submitted') {
+        batch.update(sessionRef, {
+          status: 'submitted',
+          submittedAt: clock.iso,
+          submittedByUid: actor.uid,
+          version: nextSessionVersion,
+          updatedAt: clock.iso,
+        });
+        const auditRef = doc(collection(db, 'auditLogs'));
+        batch.set(auditRef, {
+          actorUid: actor.uid,
+          actorEmail: actor.email.toLowerCase(),
+          actorRole: actor.role,
+          action: 'SUBMIT_SESSION',
+          targetCollection: 'sessions',
+          targetId: session.id,
+          oldValue: `status=${session.status}`,
+          newValue: JSON.stringify({ status: 'submitted', version: nextSessionVersion }),
+          reason: '',
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      try {
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `sessions/${session.id}`);
+      }
+    },
+  });
+}
+
+/**
+ * Atomically approves or rejects a leave request together with all matching
+ * session attendanceRecord updates and the audit log entry in one Firestore writeBatch.
+ * Either every write commits together or the leave request remains 'pending'.
+ */
+export async function reviewLeaveAtomically(
+  actor: UserProfile,
+  leaveRequest: LeaveRequest,
+  decision: 'approved' | 'rejected',
+  reviewerComment: string,
+  matchingSessions: AttendanceSession[],
+  studentUidForEnrolment: string,
+  existingRecordsById: Map<string, AttendanceRecord>,
+  clock: ServerTimeInfo = getAuthoritativeNow()
+): Promise<void> {
+  if (decision === 'approved') {
+    assertAtomicLeaveSize(matchingSessions.length);
+  }
+
+  const batch = writeBatch(db);
+  const leaveRef = doc(db, 'leaveRequests', leaveRequest.id);
+  batch.update(leaveRef, {
+    status: decision,
+    reviewerUid: actor.uid,
+    reviewerName: actor.name,
+    reviewerRole: actor.role,
+    reviewerComment,
+    reviewedAt: clock.iso,
+    updatedAt: clock.iso,
+  });
+
+  if (decision === 'approved') {
+    const normalizedEmail = leaveRequest.studentEmail.toLowerCase();
+    for (const sess of matchingSessions) {
+      const recId = `${sess.id}__${normalizedEmail}`;
+      const recRef = doc(db, 'attendanceRecords', recId);
+      const liveSnap = await getDoc(recRef);
+      const liveExists = liveSnap.exists();
+      const existing = existingRecordsById.get(recId);
+      const liveVersion = liveExists ? Number(liveSnap.data().version ?? 1) : 0;
+
+      const payload: Omit<AttendanceRecord, 'id'> = {
+        sessionId: sess.id,
+        classId: sess.classId,
+        className: sess.className,
+        subjectId: sess.subjectId,
+        subjectName: sess.subjectName,
+        departmentId: sess.departmentId,
+        date: sess.date,
+        lecturerUid: sess.lecturerUid,
+        substituteUid: sess.substituteUid ?? '',
+        monitorUid: sess.monitorUid ?? '',
+        studentUid: studentUidForEnrolment,
+        studentEmail: normalizedEmail,
+        studentName: leaveRequest.studentName,
+        studentCode: leaveRequest.studentCode,
+        status: 'leave',
+        method: 'leave',
+        checkedInAt: existing?.checkedInAt ?? '',
+        markedByUid: actor.uid,
+        correctionReason: `Approved leave (${leaveRequest.id}): ${reviewerComment}`,
+        version: liveExists ? liveVersion + 1 : 1,
+        updatedAt: clock.iso,
+      };
+      if (liveExists) batch.update(recRef, payload);
+      else batch.set(recRef, payload);
+    }
+  }
+
+  const auditRef = doc(collection(db, 'auditLogs'));
+  batch.set(auditRef, {
+    actorUid: actor.uid,
+    actorEmail: actor.email.toLowerCase(),
+    actorRole: actor.role,
+    action: decision === 'approved' ? 'APPROVE_LEAVE' : 'REJECT_LEAVE',
+    targetCollection: 'leaveRequests',
+    targetId: leaveRequest.id,
+    oldValue: 'status=pending',
+    newValue: JSON.stringify({ status: decision, sessionsUpdated: decision === 'approved' ? matchingSessions.length : 0 }),
+    reason: reviewerComment,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `leaveRequests/${leaveRequest.id}`);
+  }
+}
+
 export function generateQrCodeSecret(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
@@ -738,10 +1149,18 @@ export async function loadScopedCollections(
     | 'notifications'
     | 'auditLogs'
     | 'settings'
-  >
-): Promise<Partial<Awaited<ReturnType<typeof loadRoleScopedData>>>> {
+  >,
+  options: DataLoadOptions = {}
+): Promise<{
+  data: Partial<Omit<Awaited<ReturnType<typeof loadRoleScopedData>>, 'partialFlags' | 'cursors'>>;
+  partialFlags: Partial<PartialDataFlags>;
+  cursors: CursorMap;
+}> {
   const out: Record<string, unknown> = {};
+  const partialFlags: Partial<PartialDataFlags> = {};
+  const cursors: CursorMap = {};
   const email = user.email.toLowerCase();
+  const semFilter = options.semesterId?.trim() ? [where('semesterId', '==', options.semesterId.trim())] : [];
   const tasks: Array<Promise<void>> = [];
 
   for (const key of keys) {
@@ -761,15 +1180,24 @@ export async function loadScopedCollections(
       tasks.push(fetchSystemSettings().then((v) => { out.settings = v; }));
     } else if (key === 'notifications') {
       tasks.push(
-        listCollection<AppNotification>('notifications', [where('recipientUid', '==', user.uid), limit(100)]).then((v) => {
-          v.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          out.notifications = v;
+        fetchPagedCollection<AppNotification>(
+          'notifications',
+          [where('recipientUid', '==', user.uid)],
+          'createdAt',
+          PAGE_LIMITS.notifications
+        ).then((p) => {
+          p.items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          out.notifications = p.items;
+          partialFlags.notifications = p.hasMore;
+          cursors.notifications = p.lastCursor;
         })
       );
     } else if (key === 'auditLogs' && user.role === 'admin') {
       tasks.push(
-        listCollection<AuditLogEntry>('auditLogs', [orderBy('createdAt', 'desc'), limit(250)]).then((v) => {
-          out.auditLogs = v;
+        fetchPagedCollection<AuditLogEntry>('auditLogs', [], 'createdAt', PAGE_LIMITS.auditLogs).then((p) => {
+          out.auditLogs = p.items;
+          partialFlags.auditLogs = p.hasMore;
+          cursors.auditLogs = p.lastCursor;
         })
       );
     } else if (key === 'invites' && user.role === 'admin') {
@@ -825,96 +1253,129 @@ export async function loadScopedCollections(
     } else if (key === 'sessions') {
       if (user.role === 'admin') {
         tasks.push(
-          listCollection<AttendanceSession>('sessions', [limit(400)]).then((v) => {
-            v.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
-            out.sessions = v;
+          fetchPagedCollection<AttendanceSession>('sessions', semFilter, 'date', PAGE_LIMITS.sessions).then((p) => {
+            p.items.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
+            out.sessions = p.items;
+            partialFlags.sessions = p.hasMore;
+            cursors.sessions = p.lastCursor;
           })
         );
       } else if (user.role === 'hod') {
         tasks.push(
-          listCollection<AttendanceSession>('sessions', [where('departmentId', '==', user.departmentId || '__none__'), limit(300)]).then((v) => {
-            v.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
-            out.sessions = v;
+          fetchPagedCollection<AttendanceSession>(
+            'sessions',
+            [where('departmentId', '==', user.departmentId || '__none__'), ...semFilter],
+            'date',
+            PAGE_LIMITS.sessions
+          ).then((p) => {
+            p.items.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
+            out.sessions = p.items;
+            partialFlags.sessions = p.hasMore;
+            cursors.sessions = p.lastCursor;
           })
         );
       } else if (user.role === 'lecturer') {
         tasks.push(
           Promise.all([
-            listCollection<AttendanceSession>('sessions', [where('lecturerUid', '==', user.uid), limit(250)]),
-            listCollection<AttendanceSession>('sessions', [where('substituteUid', '==', user.uid), limit(100)]),
+            fetchPagedCollection<AttendanceSession>('sessions', [where('lecturerUid', '==', user.uid), ...semFilter], 'date', PAGE_LIMITS.sessions),
+            fetchPagedCollection<AttendanceSession>('sessions', [where('substituteUid', '==', user.uid), ...semFilter], 'date', PAGE_LIMITS.sessions),
           ]).then(([own, sub]) => {
             const map = new Map<string, AttendanceSession>();
-            for (const s of [...own, ...sub]) map.set(s.id, s);
-            const v = Array.from(map.values()).sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
-            out.sessions = v;
+            for (const s of [...own.items, ...sub.items]) map.set(s.id, s);
+            out.sessions = Array.from(map.values()).sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
+            partialFlags.sessions = own.hasMore || sub.hasMore;
+            cursors.sessions = own.lastCursor;
           })
         );
       } else if (user.role === 'class_monitor') {
         tasks.push(
-          listCollection<AttendanceSession>('sessions', [where('monitorUid', '==', user.uid), limit(150)]).then((v) => {
-            v.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
-            out.sessions = v;
+          fetchPagedCollection<AttendanceSession>(
+            'sessions',
+            [where('monitorUid', '==', user.uid), ...semFilter],
+            'date',
+            PAGE_LIMITS.sessions
+          ).then((p) => {
+            p.items.sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
+            out.sessions = p.items;
+            partialFlags.sessions = p.hasMore;
+            cursors.sessions = p.lastCursor;
           })
         );
       }
     } else if (key === 'records') {
       if (user.role === 'admin') {
         tasks.push(
-          listCollection<AttendanceRecord>('attendanceRecords', [limit(1500)]).then((v) => {
-            v.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-            out.records = v;
+          fetchPagedCollection<AttendanceRecord>('attendanceRecords', [], 'date', PAGE_LIMITS.records).then((p) => {
+            p.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            out.records = p.items;
+            partialFlags.records = p.hasMore;
+            cursors.records = p.lastCursor;
           })
         );
       } else if (user.role === 'hod') {
         tasks.push(
-          listCollection<AttendanceRecord>('attendanceRecords', [where('departmentId', '==', user.departmentId || '__none__'), limit(1000)]).then((v) => {
-            v.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-            out.records = v;
+          fetchPagedCollection<AttendanceRecord>(
+            'attendanceRecords',
+            [where('departmentId', '==', user.departmentId || '__none__')],
+            'date',
+            PAGE_LIMITS.records
+          ).then((p) => {
+            p.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            out.records = p.items;
+            partialFlags.records = p.hasMore;
+            cursors.records = p.lastCursor;
           })
         );
       } else if (user.role === 'lecturer') {
         tasks.push(
           Promise.all([
-            listCollection<AttendanceRecord>('attendanceRecords', [where('lecturerUid', '==', user.uid), limit(1000)]),
-            listCollection<AttendanceRecord>('attendanceRecords', [where('substituteUid', '==', user.uid), limit(400)]),
+            fetchPagedCollection<AttendanceRecord>('attendanceRecords', [where('lecturerUid', '==', user.uid)], 'date', PAGE_LIMITS.records),
+            fetchPagedCollection<AttendanceRecord>('attendanceRecords', [where('substituteUid', '==', user.uid)], 'date', PAGE_LIMITS.records),
           ]).then(([own, sub]) => {
             const map = new Map<string, AttendanceRecord>();
-            for (const r of [...own, ...sub]) map.set(r.id, r);
-            const v = Array.from(map.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-            out.records = v;
+            for (const r of [...own.items, ...sub.items]) map.set(r.id, r);
+            out.records = Array.from(map.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            partialFlags.records = own.hasMore || sub.hasMore;
+            cursors.records = own.lastCursor;
           })
         );
       } else if (user.role === 'class_monitor') {
         tasks.push(
-          listCollection<AttendanceRecord>('attendanceRecords', [where('monitorUid', '==', user.uid), limit(500)]).then((v) => {
-            v.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-            out.records = v;
+          fetchPagedCollection<AttendanceRecord>('attendanceRecords', [where('monitorUid', '==', user.uid)], 'date', PAGE_LIMITS.records).then((p) => {
+            p.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            out.records = p.items;
+            partialFlags.records = p.hasMore;
+            cursors.records = p.lastCursor;
           })
         );
       } else {
         tasks.push(
-          listCollection<AttendanceRecord>('attendanceRecords', [where('studentEmail', '==', email), limit(500)]).then((v) => {
-            v.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-            out.records = v;
+          fetchPagedCollection<AttendanceRecord>('attendanceRecords', [where('studentEmail', '==', email)], 'date', PAGE_LIMITS.records).then((p) => {
+            p.items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            out.records = p.items;
+            partialFlags.records = p.hasMore;
+            cursors.records = p.lastCursor;
           })
         );
       }
     } else if (key === 'leaveRequests') {
-      const constraints: QueryConstraint[] =
+      const base: QueryConstraint[] =
         user.role === 'admin'
-          ? [limit(300)]
+          ? []
           : user.role === 'hod'
-            ? [where('departmentId', '==', user.departmentId || '__none__'), limit(250)]
+            ? [where('departmentId', '==', user.departmentId || '__none__')]
             : user.role === 'lecturer'
-              ? [where('lecturerUid', '==', user.uid), limit(200)]
+              ? [where('lecturerUid', '==', user.uid)]
               : user.role === 'student'
-                ? [where('studentUid', '==', user.uid), limit(100)]
+                ? [where('studentUid', '==', user.uid)]
                 : [];
-      if (constraints.length > 0) {
+      if (user.role !== 'class_monitor') {
         tasks.push(
-          listCollection<LeaveRequest>('leaveRequests', constraints).then((v) => {
-            v.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-            out.leaveRequests = v;
+          fetchPagedCollection<LeaveRequest>('leaveRequests', base, 'createdAt', PAGE_LIMITS.leaveRequests).then((p) => {
+            p.items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            out.leaveRequests = p.items;
+            partialFlags.leaveRequests = p.hasMore;
+            cursors.leaveRequests = p.lastCursor;
           })
         );
       }
@@ -922,7 +1383,11 @@ export async function loadScopedCollections(
   }
 
   await Promise.all(tasks);
-  return out as Partial<Awaited<ReturnType<typeof loadRoleScopedData>>>;
+  return {
+    data: out as Partial<Omit<Awaited<ReturnType<typeof loadRoleScopedData>>, 'partialFlags' | 'cursors'>>,
+    partialFlags,
+    cursors,
+  };
 }
 
 export async function markNotificationRead(notifId: string): Promise<void> {

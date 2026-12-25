@@ -50,10 +50,33 @@ function shiftDateString(baseDate: string, deltaDays: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
+function minutesToHm(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function hmToMinutes(hm: string): number {
+  const [h, m] = hm.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 8 * 60;
+  return h * 60 + m;
+}
+
 export function createIsolatedDemoStore(): IsolatedDemoStore {
   const clock = formatLocalPhnomPenhNow();
   const today = clock.date;
   const nowIso = clock.iso;
+  const nowMins = hmToMinutes(clock.hm);
+  // Anchor today's live session right around the current Phnom Penh time (started ~15m ago, ~105m left)
+  const liveStartMins = Math.max(0, Math.min(22 * 60, Math.floor((nowMins - 15) / 5) * 5));
+  const liveEndMins = Math.min(23 * 60 + 55, liveStartMins + 120);
+  const liveStartHm = minutesToHm(liveStartMins);
+  const liveEndHm = minutesToHm(liveEndMins);
+  const nextStartMins = liveEndMins + 30 <= 22 * 60 + 30 ? liveEndMins + 30 : Math.max(0, liveStartMins - 150);
+  const nextEndMins = Math.min(23 * 60 + 55, nextStartMins + 120);
+  const nextStartHm = minutesToHm(nextStartMins);
+  const nextEndHm = minutesToHm(nextEndMins);
 
   const studentDefs: Array<{ uid: string; email: string; name: string; code: string; role?: UserRole }> = [
     { uid: 'demo-monitor', email: 'monitor@demo.college.edu.kh', name: 'Bopha Seng', code: 'CS-2026-001', role: 'class_monitor' },
@@ -297,8 +320,14 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
     { id: 'tt-fri-2', classId: 'cls-cs301-a', className: 'CS301 Section A', subjectName: 'Web Application Engineering', departmentId: 'dept-cs', semesterId: 'sem-1', lecturerUid: 'demo-lecturer', lecturerName: 'Prof. Vanna Keo', roomId: 'room-a201', roomCode: 'A201', dayOfWeek: 5, startTime: '14:00', endTime: '16:00', archived: false, createdAt: nowIso, updatedAt: nowIso },
   ];
 
-  // Ensure today always has a visible scheduled class for instant demo delight
-  if (!timetableEntries.some((tt) => tt.dayOfWeek === clock.dayOfWeek && tt.classId === 'cls-cs301-a')) {
+  // Align today's CS301-A timetable slot with the live session time around current Phnom Penh time
+  const existingTodayCs301 = timetableEntries.find(
+    (tt) => tt.dayOfWeek === clock.dayOfWeek && tt.classId === 'cls-cs301-a'
+  );
+  if (existingTodayCs301) {
+    existingTodayCs301.startTime = liveStartHm;
+    existingTodayCs301.endTime = liveEndHm;
+  } else {
     timetableEntries.push({
       id: 'tt-today-live',
       classId: 'cls-cs301-a',
@@ -311,8 +340,36 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
       roomId: 'room-a201',
       roomCode: 'A201',
       dayOfWeek: clock.dayOfWeek,
-      startTime: '08:00',
-      endTime: '10:00',
+      startTime: liveStartHm,
+      endTime: liveEndHm,
+      archived: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  }
+
+  // Ensure a second class also appears today near the current Phnom Penh time
+  const existingTodaySecond = timetableEntries.find(
+    (tt) => tt.dayOfWeek === clock.dayOfWeek && tt.classId !== 'cls-cs301-a'
+  );
+  if (existingTodaySecond) {
+    existingTodaySecond.startTime = nextStartHm;
+    existingTodaySecond.endTime = nextEndHm;
+  } else {
+    timetableEntries.push({
+      id: 'tt-today-next',
+      classId: 'cls-cs304-b',
+      className: 'CS304 Section B',
+      subjectName: 'Database Systems',
+      departmentId: 'dept-cs',
+      semesterId: 'sem-1',
+      lecturerUid: 'demo-lecturer',
+      lecturerName: 'Prof. Vanna Keo',
+      roomId: 'room-b104',
+      roomCode: 'B104',
+      dayOfWeek: clock.dayOfWeek,
+      startTime: nextStartHm,
+      endTime: nextEndHm,
       archived: false,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -371,8 +428,8 @@ export function createIsolatedDemoStore(): IsolatedDemoStore {
   const cs322 = classes[3];
 
   const sessions: AttendanceSession[] = [
-    // 1 LIVE open session today (9 checked in via QR, 5 unmarked)
-    makeSession('sess-live-today', cs301, today, '08:00', '10:00', 'A201', 'open', 8),
+    // 1 LIVE open session today centered on current Phnom Penh time (9 checked in via QR, 5 unmarked)
+    makeSession('sess-live-today', cs301, today, liveStartHm, liveEndHm, 'A201', 'open', 8),
     // 5 historical submitted sessions across the past 2 weeks
     makeSession('sess-hist-1', cs304, shiftDateString(today, -1), '13:30', '15:30', 'B104', 'submitted', 1500),
     makeSession('sess-hist-2', cs310, shiftDateString(today, -3), '09:00', '11:00', 'C302', 'submitted', 4300),

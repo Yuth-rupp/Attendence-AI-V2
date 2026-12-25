@@ -16,16 +16,21 @@ import { useData } from '../contexts/DataContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useRotatingQr } from '../hooks/useRotatingQr';
-import { getAuthoritativeNow, runInBatches } from '../lib/api';
+import { getAuthoritativeNow } from '../lib/api';
 import {
   clearSessionQr,
   createNotification,
   createSimpleDoc,
   fetchSessionRecordsOnce,
+  submitSessionAtomically,
   subscribeToSessionRecords,
   updateSimpleDoc,
-  upsertAttendanceRecordWithVersion,
 } from '../lib/firestoreService';
+import {
+  runNotificationsSafely,
+  type PendingRecordWrite,
+  type SaveStatus,
+} from '../lib/reliability';
 import {
   clearOfflineDraft,
   hasOfflineDraft,
@@ -44,8 +49,10 @@ import {
   EmptyState,
   ErrorBanner,
   LoadingSkeleton,
+  PartialDataBanner,
   RollStrip,
   type RollStripEntry,
+  SaveStateIndicator,
   StatusBadge,
   SuccessBanner,
   triggerHaptic,
@@ -87,13 +94,15 @@ async function copyTextSafely(text: string): Promise<boolean> {
 
 export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({ initialSessionId }) => {
   const { profile, isDemoMode } = useAuth();
-  const { data, loading, error, refresh, refreshScope, mutateDemo, serverTime } = useData();
+  const { data, loading, error, partialFlags, loadingMore, loadMore, refresh, refreshScope, mutateDemo, serverTime } = useData();
   const { t } = useLanguage();
   const { pushToast } = useToast();
   const isOnline = useOnlineStatus();
 
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(initialSessionId ?? null);
   const [busy, setBusy] = useState(false);
+  const [saveState, setSaveState] = useState<SaveStatus>('idle');
+  const [lastSubmitArgs, setLastSubmitArgs] = useState<{ finalizeStatus?: 'draft' | 'submitted'; autoAbsentUnchecked: boolean } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
@@ -244,11 +253,15 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
       setMarks({});
       setCorrectionReasons({});
       setOfflineDraft({});
+      setSaveState('idle');
+      setLastSubmitArgs(null);
       setActiveRowEmail(null);
       seededSessionIdRef.current = null;
       seenQrIdsRef.current = new Set();
       return;
     }
+    setSaveState('idle');
+    setLastSubmitArgs(null);
     const existingDraft = loadOfflineDraft(activeSession.id);
     setOfflineDraft(existingDraft);
 
@@ -498,6 +511,7 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
   const handleSaveOfflineLocal = () => {
     if (!activeSession) return;
     persistOfflineMarks(marks, correctionReasons);
+    setSaveState('saved_local');
     pushToast({ message: t.attendance.draftSavedToast, tone: 'info' });
   };
 
@@ -593,6 +607,7 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
     if (!activeSession) return;
     setActionError(null);
     setActionSuccess(null);
+    setLastSubmitArgs({ finalizeStatus, autoAbsentUnchecked });
 
     if (!isOnline) {
       handleSaveOfflineLocal();
@@ -614,6 +629,7 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
                 .replace('{from}', t.status[existing.status])
                 .replace('{to}', t.status[nextStatus])
             );
+            setSaveState('failed');
             setSubmitConfirmOpen(false);
             return;
           }
@@ -622,12 +638,16 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
     }
 
     setBusy(true);
+    setSaveState('saving');
     const clock = getAuthoritativeNow();
     try {
-      const pendingWrites = roster
+      const pendingWrites: PendingRecordWrite[] = roster
         .map((st) => {
           const em = st.studentEmail.toLowerCase();
           const existing = sessionRecords.find((r) => r.studentEmail.toLowerCase() === em);
+          const liveEnrolment = data.enrolments.find(
+            (en) => en.classId === activeSession.classId && en.studentEmail.toLowerCase() === em
+          );
           let statusToSave = marks[em];
           let method: 'manual' | 'qr' | 'leave' | 'auto' = existing?.method ?? 'manual';
 
@@ -641,118 +661,95 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
           if (!changed && !autoAbsentUnchecked) return null;
 
           return {
-            st,
-            em,
-            existing,
-            statusToSave,
+            recordId: `${activeSession.id}__${em}`,
+            studentUid: liveEnrolment?.studentUid ?? st.studentUid,
+            studentEmail: em,
+            studentName: st.studentName,
+            studentCode: st.studentCode,
+            status: statusToSave,
             method: (existing?.method === 'qr' && existing.status === statusToSave ? 'qr' : method) as
               | 'manual'
               | 'qr'
               | 'leave'
               | 'auto',
+            correctionReason: correctionReasons[em] ?? '',
             expectedBaseVersion: offlineDraft[em]?.baseVersion ?? existing?.version,
+            existing,
           };
         })
         .filter((item): item is NonNullable<typeof item> => item !== null);
 
+      let skippedAlreadyApplied = 0;
+
       if (isDemoMode) {
-        if (pendingWrites.length > 0) {
-          mutateDemo((prev) => {
-            const nextRecords = [...prev.records];
-            for (const w of pendingWrites) {
-              const recId = `${activeSession.id}__${w.em}`;
-              const nextRec: AttendanceRecord = {
-                id: recId,
-                sessionId: activeSession.id,
-                classId: activeSession.classId,
-                className: activeSession.className,
-                subjectId: activeSession.subjectId,
-                subjectName: activeSession.subjectName,
-                departmentId: activeSession.departmentId,
-                date: activeSession.date,
-                lecturerUid: activeSession.lecturerUid,
-                substituteUid: activeSession.substituteUid,
-                monitorUid: activeSession.monitorUid,
-                studentUid: w.st.studentUid,
-                studentEmail: w.em,
-                studentName: w.st.studentName,
-                studentCode: w.st.studentCode,
-                status: w.statusToSave,
-                method: w.method,
-                checkedInAt: w.existing?.checkedInAt ?? clock.iso,
-                markedByUid: profile.uid,
-                correctionReason: correctionReasons[w.em] ?? '',
-                version: (w.existing?.version ?? 0) + 1,
-                updatedAt: clock.iso,
-              };
-              const idx = nextRecords.findIndex((r) => r.id === recId);
-              if (idx >= 0) nextRecords[idx] = nextRec;
-              else nextRecords.unshift(nextRec);
-            }
-            return { ...prev, records: nextRecords };
-          });
+        mutateDemo((prev) => {
+          const nextRecords = [...prev.records];
+          for (const w of pendingWrites) {
+            const nextRec: AttendanceRecord = {
+              id: w.recordId,
+              sessionId: activeSession.id,
+              classId: activeSession.classId,
+              className: activeSession.className,
+              subjectId: activeSession.subjectId,
+              subjectName: activeSession.subjectName,
+              departmentId: activeSession.departmentId,
+              date: activeSession.date,
+              lecturerUid: activeSession.lecturerUid,
+              substituteUid: activeSession.substituteUid,
+              monitorUid: activeSession.monitorUid,
+              studentUid: w.studentUid,
+              studentEmail: w.studentEmail,
+              studentName: w.studentName,
+              studentCode: w.studentCode,
+              status: w.status,
+              method: w.method,
+              checkedInAt: w.existing?.checkedInAt ?? clock.iso,
+              markedByUid: profile.uid,
+              correctionReason: w.correctionReason,
+              version: (w.existing?.version ?? 0) + 1,
+              updatedAt: clock.iso,
+            };
+            const idx = nextRecords.findIndex((r) => r.id === w.recordId);
+            if (idx >= 0) nextRecords[idx] = nextRec;
+            else nextRecords.unshift(nextRec);
+          }
+
+          const nextSessions =
+            finalizeStatus === 'submitted' && canConfirmSession
+              ? prev.sessions.map((s) =>
+                  s.id === activeSession.id
+                    ? {
+                        ...s,
+                        status: 'submitted' as const,
+                        submittedAt: clock.iso,
+                        submittedByUid: profile.uid,
+                        version: activeSession.version + 1,
+                        updatedAt: clock.iso,
+                      }
+                    : s
+                )
+              : prev.sessions;
+
+          return { ...prev, records: nextRecords, sessions: nextSessions };
+        });
+        if (finalizeStatus === 'submitted' && canConfirmSession) {
+          setQrOpen(false);
         }
       } else {
-        await runInBatches(
+        // Persist local backup BEFORE network write so a dropped connection mid-batch never loses marks
+        persistOfflineMarks(marks, correctionReasons);
+
+        const result = await submitSessionAtomically(
+          profile,
+          activeSession,
           pendingWrites,
-          async (w) => {
-            await upsertAttendanceRecordWithVersion(
-              profile,
-              activeSession,
-              w.existing,
-              {
-                studentUid: w.st.studentUid,
-                studentEmail: w.em,
-                studentName: w.st.studentName,
-                studentCode: w.st.studentCode,
-                status: w.statusToSave,
-                method: w.method,
-                correctionReason: correctionReasons[w.em] ?? '',
-                expectedBaseVersion: w.expectedBaseVersion,
-              },
-              clock
-            );
-          },
-          8
+          finalizeStatus === 'submitted' && canConfirmSession ? 'submitted' : finalizeStatus,
+          clock
         );
-      }
+        skippedAlreadyApplied = result.skippedAlreadyApplied;
 
-      if (finalizeStatus === 'submitted' && canConfirmSession) {
-        const nextVersion = activeSession.version + 1;
-        if (isDemoMode) {
-          mutateDemo((prev) => ({
-            ...prev,
-            sessions: prev.sessions.map((s) =>
-              s.id === activeSession.id
-                ? {
-                    ...s,
-                    status: 'submitted',
-                    submittedAt: clock.iso,
-                    submittedByUid: profile.uid,
-                    version: nextVersion,
-                    updatedAt: clock.iso,
-                  }
-                : s
-            ),
-          }));
-        } else {
-          await updateSimpleDoc(
-            profile,
-            'sessions',
-            activeSession.id,
-            `status=${activeSession.status}`,
-            {
-              status: 'submitted',
-              submittedAt: clock.iso,
-              submittedByUid: profile.uid,
-              version: nextVersion,
-            },
-            'SUBMIT_SESSION',
-            undefined,
-            clock
-          );
-
-          // Fix double-counting: exclude records from activeSession.id before summing the final mark
+        if (result.sessionSubmitted) {
+          // Notification failures must NEVER make a successful submission look failed
           const alertTargets = roster
             .map((st) => {
               if (!st.studentUid) return null;
@@ -774,40 +771,57 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
             })
             .filter((x): x is { uid: string; pct: number } => x !== null);
 
-          await runInBatches(
-            alertTargets,
-            async (target) => {
-              await createNotification(
-                target.uid,
-                {
-                  title: 'Low Attendance Alert',
-                  body: `Your attendance rate is ${target.pct}%, below the ${data.settings.lowAttendanceThreshold}% college threshold.`,
-                  kind: 'low_attendance',
-                  linkTab: 'dashboard',
-                },
-                clock
-              );
-            },
-            8
-          );
+          const notifResult = await runNotificationsSafely(alertTargets, async (target) => {
+            await createNotification(
+              target.uid,
+              {
+                title: 'Low Attendance Alert',
+                body: `Your attendance rate is ${target.pct}%, below the ${data.settings.lowAttendanceThreshold}% college threshold.`,
+                kind: 'low_attendance',
+                linkTab: 'dashboard',
+                classId: activeSession.classId,
+                sessionId: activeSession.id,
+                departmentId: activeSession.departmentId,
+              },
+              clock
+            );
+          });
+
+          if (notifResult.failed > 0) {
+            pushToast({ message: t.reliability.notificationPartialWarning, tone: 'warning' });
+          }
 
           await stopAndClear();
+          setQrOpen(false);
         }
-        setQrOpen(false);
       }
 
+      // Server confirmed all chunks -> safe to clear offline draft
       clearOfflineDraft(activeSession.id);
       setOfflineDraft({});
+      setSaveState('saved');
+      setLastSubmitArgs(null);
       if (!isDemoMode) await refreshScope(['sessions', 'records', 'notifications']);
       setSubmitConfirmOpen(false);
       setCloseQrConfirmOpen(false);
       triggerHaptic(18);
+      if (skippedAlreadyApplied > 0) {
+        pushToast({
+          message: t.reliability.resumedRetryHint.replace('{count}', String(skippedAlreadyApplied)),
+          tone: 'info',
+        });
+      }
       setActionSuccess(
         finalizeStatus === 'submitted'
           ? t.attendance.sessionSubmittedSuccess
           : t.attendance.marksSavedSuccess
       );
     } catch (err) {
+      // Keep offline draft intact on any failure so user can safely retry
+      if (!isDemoMode) {
+        persistOfflineMarks(marks, correctionReasons);
+      }
+      setSaveState('failed');
       setActionError(err instanceof Error ? err.message : t.common.somethingWentWrong);
     } finally {
       setBusy(false);
@@ -885,12 +899,19 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
           'ASSIGN_SUBSTITUTE'
         );
         if (subUser) {
-          await createNotification(subUser.uid, {
-            title: 'Substitute Session Assigned',
-            body: `You have been granted single-session access to ${activeSession.className} on ${activeSession.date}.`,
-            kind: 'session_reminder',
-            linkTab: 'attendance',
-          });
+          try {
+            await createNotification(subUser.uid, {
+              title: 'Substitute Session Assigned',
+              body: `You have been granted single-session access to ${activeSession.className} on ${activeSession.date}.`,
+              kind: 'session_reminder',
+              linkTab: 'attendance',
+              classId: activeSession.classId,
+              sessionId: activeSession.id,
+              departmentId: activeSession.departmentId,
+            });
+          } catch {
+            pushToast({ message: t.reliability.notificationPartialWarning, tone: 'warning' });
+          }
         }
         await refreshScope(['sessions', 'notifications']);
       }
@@ -941,6 +962,13 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
       {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
       {actionError && <ErrorBanner message={actionError} />}
       {actionSuccess && <SuccessBanner message={actionSuccess} />}
+      <PartialDataBanner
+        count={data.sessions.length}
+        label={t.nav.attendance}
+        hasMore={partialFlags.sessions}
+        loading={loadingMore.sessions}
+        onLoadMore={() => void loadMore('sessions')}
+      />
 
       {loading ? (
         <LoadingSkeleton rows={5} />
@@ -974,7 +1002,7 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
               <>
                 <BentoCard
                   variant={activeSession.status === 'open' ? 'live' : 'hero'}
-                  className="no-print p-5 space-y-4 rc-hero-glow"
+                  className="no-print p-5 space-y-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
@@ -983,6 +1011,18 @@ export const AttendanceView: React.FC<{ initialSessionId?: string | null }> = ({
                           {activeSession.className}
                         </h3>
                         <StatusBadge status={activeSession.status === 'open' ? 'live' : activeSession.status} />
+                        <SaveStateIndicator
+                          status={saveState}
+                          onRetry={
+                            lastSubmitArgs
+                              ? () =>
+                                  void handlePersistMarks(
+                                    lastSubmitArgs.finalizeStatus,
+                                    lastSubmitArgs.autoAbsentUnchecked
+                                  )
+                              : undefined
+                          }
+                        />
                         {liveSyncActive && !autoRefreshing && (
                           <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-present-ink">
                             <Radio className="w-3.5 h-3.5 text-present" aria-hidden="true" />

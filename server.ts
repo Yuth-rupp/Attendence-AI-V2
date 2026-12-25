@@ -68,6 +68,37 @@ export interface CreateAppOptions {
   bootstrapAdminEmail?: string;
 }
 
+const PRODUCTION_CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://apis.google.com https://accounts.google.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https://*.googleusercontent.com https://lh3.googleusercontent.com",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firebaseio.com wss://*.googleapis.com https://fonts.googleapis.com https://fonts.gstatic.com",
+  "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://*.google.com",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "media-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+].join('; ');
+
+// Shared security headers for web pages & API responses.
+// Intentionally omits X-Frame-Options and CSP frame-ancestors so the AI Studio preview iframe works,
+// and uses same-origin-allow-popups so Firebase Google signInWithPopup works across origins.
+function applyBaseSecurityHeaders(res: Response, isProd: boolean, isApi: boolean) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if (isApi) {
+    res.setHeader('Cache-Control', 'no-store');
+  } else if (isProd) {
+    res.setHeader('Content-Security-Policy', PRODUCTION_CSP);
+  }
+}
+
 export function createApiRouter(options: CreateAppOptions = {}) {
   const router = express.Router();
   const verifyToken = options.verifyToken ?? createDefaultTokenVerifier();
@@ -80,13 +111,8 @@ export function createApiRouter(options: CreateAppOptions = {}) {
     .trim()
     .toLowerCase();
 
-  // Security headers (iframe-compatible: intentionally omits X-Frame-Options)
   router.use((_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-    res.setHeader('Cache-Control', 'no-store');
+    applyBaseSecurityHeaders(res, process.env.NODE_ENV === 'production', true);
     next();
   });
 
@@ -253,12 +279,22 @@ export function createApiRouter(options: CreateAppOptions = {}) {
 
 export async function createServerApp(options: CreateAppOptions = {}) {
   const app = express();
+  const isProd = process.env.NODE_ENV === 'production';
+
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
+  // Apply baseline security headers to web pages and static responses as well as API routes
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api')) {
+      applyBaseSecurityHeaders(res, isProd, false);
+    }
+    next();
+  });
+
   app.use('/api', createApiRouter(options));
 
-  const isProd = process.env.NODE_ENV === 'production';
   if (!isProd && process.env.VITEST !== 'true') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -268,8 +304,27 @@ export async function createServerApp(options: CreateAppOptions = {}) {
     app.use(vite.middlewares);
   } else if (isProd) {
     const distDir = path.join(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+        fallthrough: true,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders(res, filePath) {
+          const base = path.basename(filePath);
+          if (base === 'sw.js' || base === 'manifest.webmanifest' || base.startsWith('workbox-')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('/{*splat}', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

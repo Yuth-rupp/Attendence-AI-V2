@@ -11,6 +11,7 @@ import {
   ErrorBanner,
   LoadingSkeleton,
   Modal,
+  PartialDataBanner,
   type RollStripEntry,
   Textarea,
 } from '../components/ui/DesignSystem';
@@ -25,7 +26,7 @@ export const DashboardView: React.FC<{
   onNavigate: (tab: NavTab, sessionId?: string) => void;
 }> = ({ onNavigate }) => {
   const { profile, isDemoMode } = useAuth();
-  const { data, loading, error, refresh, refreshScope, mutateDemo, serverTime } = useData();
+  const { data, loading, error, partialFlags, loadingMore, loadMore, refresh, refreshScope, mutateDemo, serverTime } = useData();
   const { t } = useLanguage();
 
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -361,6 +362,13 @@ export const DashboardView: React.FC<{
     <div className="space-y-6">
       {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
       {dashError && <ErrorBanner message={dashError} />}
+      <PartialDataBanner
+        count={data.records.length}
+        label={t.extras.recordsLabel}
+        hasMore={partialFlags.records}
+        loading={Boolean(loadingMore.records)}
+        onLoadMore={() => void loadMore('records')}
+      />
 
       {todayHoliday && (
         <div className="p-4 rounded-[16px] bg-late-soft border border-late/35 flex items-center gap-3 text-late-ink">

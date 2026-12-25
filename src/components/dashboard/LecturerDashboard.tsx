@@ -102,20 +102,31 @@ export const LecturerDashboard: React.FC<{
 }) => {
   const { t } = useLanguage();
 
+  const focusStripEntries = focusClass
+    ? buildRollStrip(
+        focusClass.slot ? focusClass.slot.classId : focusClass.session!.classId,
+        focusClass.session
+      )
+    : [];
+  const focusUnmarkedCount = focusStripEntries.filter((e) => e.status === 'unmarked').length;
+
   return (
-    <>
-      {/* Top 12-Col Bento Row: Hero Live/Next Class (8 cols) + Quick Pulse Ring (4 cols) */}
+    <div className="space-y-6">
+      {/* One Solid Color-Block Hero + Quick Pulse */}
       <div className="grid lg:grid-cols-12 gap-5 items-stretch">
         <div className="lg:col-span-8 flex flex-col">
           {focusClass ? (
-            <BentoCard
-              variant={focusClass.isLive ? 'live' : 'hero'}
-              className="p-6 flex-1 flex flex-col justify-between gap-5 rc-hero-glow"
+            <div
+              className={`p-6 rounded-[20px] flex-1 flex flex-col justify-between gap-5 rc-shadow-card ${
+                focusClass.isLive
+                  ? 'bg-lime text-lime-ink border border-lime-border'
+                  : 'bg-violet text-white'
+              }`}
             >
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                <div className="space-y-2 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[13px] font-bold uppercase tracking-wide text-ink-muted">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-[13px] font-bold">
+                    <span className={focusClass.isLive ? 'text-lime-ink/80' : 'text-white/80'}>
                       {focusClass.timingLabel}
                     </span>
                     {focusClass.session && (
@@ -123,32 +134,52 @@ export const LecturerDashboard: React.FC<{
                         status={focusClass.isLive ? 'live' : focusClass.session.status}
                       />
                     )}
+                    {focusUnmarkedCount > 0 && (
+                      <span
+                        className={`tabular-nums ${
+                          focusClass.isLive ? 'text-lime-ink' : 'text-lime'
+                        }`}
+                      >
+                        · {t.dashboard.unmarkedCount.replace('{count}', String(focusUnmarkedCount))}
+                      </span>
+                    )}
                   </div>
-                  <h2 className="font-display text-[26px] sm:text-[30px] font-extrabold text-ink leading-tight">
+                  <h2
+                    className={`font-display text-[26px] sm:text-[32px] font-extrabold leading-tight ${
+                      focusClass.isLive ? 'text-lime-ink' : 'text-white'
+                    }`}
+                  >
                     {focusClass.slot ? focusClass.slot.className : focusClass.session?.className}
                   </h2>
-                  <p className="text-[15px] text-ink-muted">
+                  <p
+                    className={`text-[15px] font-medium ${
+                      focusClass.isLive ? 'text-lime-ink/85' : 'text-white/85'
+                    }`}
+                  >
                     {focusClass.slot ? focusClass.slot.subjectName : focusClass.session?.subjectName}
                   </p>
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[14px] font-semibold text-ink tabular-nums">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-line">
-                      <Clock className="w-3.5 h-3.5 text-violet" aria-hidden="true" />
+                  <div
+                    className={`flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[14px] font-semibold tabular-nums ${
+                      focusClass.isLive ? 'text-lime-ink' : 'text-white/95'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
                       {focusClass.slot
-                        ? `${focusClass.slot.startTime} – ${focusClass.slot.endTime}`
-                        : `${focusClass.session?.startTime} – ${focusClass.session?.endTime}`}
+                        ? `${focusClass.slot.startTime}–${focusClass.slot.endTime}`
+                        : `${focusClass.session?.startTime}–${focusClass.session?.endTime}`}
                     </span>
                     {(focusClass.slot?.roomCode || focusClass.session?.roomCode) && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-line">
-                        <DoorOpen className="w-3.5 h-3.5 text-violet" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-1.5">
+                        <DoorOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
                         {t.common.room} {focusClass.slot?.roomCode || focusClass.session?.roomCode}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <Button
-                  variant={focusClass.isLive ? 'lime' : 'primary'}
-                  size="lg"
+                <button
+                  type="button"
                   disabled={focusClass.slot ? busyId === focusClass.slot.id : false}
                   onClick={() => {
                     if (focusClass.session) {
@@ -157,124 +188,136 @@ export const LecturerDashboard: React.FC<{
                       onStartFromTimetable(focusClass.slot);
                     }
                   }}
-                  className="min-h-[54px] w-full sm:w-auto text-[16px] px-7 shrink-0"
+                  className={`min-h-[52px] px-6 py-3 rounded-[12px] font-bold text-[16px] inline-flex items-center justify-center gap-2 shrink-0 w-full sm:w-auto cursor-pointer transition-colors active:scale-[0.98] disabled:opacity-50 whitespace-nowrap ${
+                    focusClass.isLive
+                      ? 'bg-ink text-white hover:opacity-90'
+                      : 'bg-lime text-lime-ink hover:brightness-95'
+                  }`}
                 >
-                  <Play className="w-5 h-5" />
+                  <Play className="w-5 h-5 shrink-0" aria-hidden="true" />
                   <span>
                     {focusClass.session
                       ? t.dashboard.resumeAttendance
                       : t.dashboard.takeAttendance}
                   </span>
-                </Button>
+                </button>
               </div>
 
-              <div className="pt-4 border-t border-line">
+              <div
+                className={`pt-4 border-t ${
+                  focusClass.isLive ? 'border-lime-ink/20' : 'border-white/20'
+                }`}
+              >
                 <RollStrip
-                  entries={buildRollStrip(
-                    focusClass.slot ? focusClass.slot.classId : focusClass.session!.classId,
-                    focusClass.session
-                  )}
+                  entries={focusStripEntries}
                   showLegend
+                  inverted={!focusClass.isLive}
                 />
               </div>
-            </BentoCard>
+            </div>
           ) : (
-            <BentoCard variant="hero" className="p-6 flex-1 flex items-center justify-center rc-hero-glow">
-              <EmptyState
-                icon={<CalendarClock className="w-6 h-6" />}
-                title={t.dashboard.noClassesTodayTitle}
-                description={t.dashboard.noClassesTodayDesc}
-                action={
-                  <Button size="lg" onClick={() => onNavigate('attendance')}>
-                    <Play className="w-5 h-5" />
-                    <span>{t.dashboard.startAdHoc}</span>
-                  </Button>
-                }
-              />
-            </BentoCard>
+            <div className="p-6 rounded-[20px] bg-violet text-white flex-1 flex flex-col items-start justify-center gap-4 rc-shadow-card">
+              <div className="space-y-1.5">
+                <h2 className="font-display text-[26px] font-extrabold leading-tight">
+                  {t.dashboard.noClassesTodayTitle}
+                </h2>
+                <p className="text-[15px] text-white/85 max-w-md">
+                  {t.dashboard.noClassesTodayDesc}
+                </p>
+              </div>
+              <Button variant="lime" size="lg" onClick={() => onNavigate('attendance')}>
+                <Play className="w-5 h-5" />
+                <span>{t.dashboard.startAdHoc}</span>
+              </Button>
+            </div>
           )}
         </div>
 
-        {/* Quick Pulse Bento Tile */}
+        {/* Clean Today's Pulse (no nested card borders) */}
         <BentoCard className="lg:col-span-4 p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="font-display text-[18px] font-bold text-ink">
                 {t.dashboard.quickPulseTitle}
               </h2>
               <p className="text-[13px] text-ink-muted tabular-nums">
-                {todaySummary.total} {t.dashboard.recordsToday}
+                {todaySummary.countable} {t.dashboard.recordsToday}
               </p>
             </div>
             {unsubmittedSessions.length > 0 && (
               <button
                 type="button"
                 onClick={() => onNavigate('attendance', unsubmittedSessions[0].id)}
-                className="min-h-[34px] px-2.5 py-1 rounded-full bg-late-soft border border-late/35 text-late-ink text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer hover:brightness-95"
+                className="min-h-[36px] px-2.5 py-1 rounded-[10px] bg-late-soft text-late-ink text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer hover:brightness-95 whitespace-nowrap"
               >
-                <Clock className="w-3.5 h-3.5 text-late" />
+                <Clock className="w-3.5 h-3.5 text-late shrink-0" aria-hidden="true" />
                 <span className="tabular-nums">{unsubmittedSessions.length} {t.status.draft}</span>
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-4">
-            <RingGauge
-              value={todaySummary.rate}
-              size={104}
-              strokeWidth={10}
-              tone={
-                todaySummary.rate === null
-                  ? 'violet'
-                  : todaySummary.rate < threshold
-                    ? 'late'
-                    : 'present'
-              }
-            />
-            <div className="grid grid-cols-2 gap-2 flex-1">
-              <div className="p-2.5 rounded-[12px] bg-surface-subtle border border-line">
-                <span className="block text-[12px] font-semibold text-ink-muted">{t.status.present}</span>
-                <span className="font-display text-[20px] font-extrabold text-present-ink tabular-nums">
-                  {todaySummary.present}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-[12px] bg-surface-subtle border border-line">
-                <span className="block text-[12px] font-semibold text-ink-muted">{t.status.late}</span>
-                <span className="font-display text-[20px] font-extrabold text-late-ink tabular-nums">
-                  {todaySummary.late}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-[12px] bg-surface-subtle border border-line">
-                <span className="block text-[12px] font-semibold text-ink-muted">{t.status.absent}</span>
-                <span className="font-display text-[20px] font-extrabold text-absent-ink tabular-nums">
-                  {todaySummary.absent}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-[12px] bg-surface-subtle border border-line">
-                <span className="block text-[12px] font-semibold text-ink-muted">{t.status.leave}</span>
-                <span className="font-display text-[20px] font-extrabold text-leave-ink tabular-nums">
-                  {todaySummary.leave}
-                </span>
-              </div>
+          <div className="flex items-center gap-5">
+            <div className="shrink-0 flex flex-col items-center gap-1">
+              <RingGauge
+                value={todaySummary.rate}
+                size={102}
+                strokeWidth={10}
+                tone={
+                  todaySummary.rate === null
+                    ? 'violet'
+                    : todaySummary.rate < threshold
+                      ? 'late'
+                      : 'present'
+                }
+              />
+              <span className="text-[12px] font-semibold text-ink-muted text-center">
+                {t.dashboard.ofMarkedStudents}
+              </span>
             </div>
+            <dl className="flex-1 divide-y divide-line text-[14px]">
+              <div className="py-1.5 flex items-center justify-between gap-2">
+                <dt className="font-medium text-ink-muted">{t.status.present}</dt>
+                <dd className="font-display text-[18px] font-extrabold text-present-ink tabular-nums">
+                  {todaySummary.present}
+                </dd>
+              </div>
+              <div className="py-1.5 flex items-center justify-between gap-2">
+                <dt className="font-medium text-ink-muted">{t.status.late}</dt>
+                <dd className="font-display text-[18px] font-extrabold text-late-ink tabular-nums">
+                  {todaySummary.late}
+                </dd>
+              </div>
+              <div className="py-1.5 flex items-center justify-between gap-2">
+                <dt className="font-medium text-ink-muted">{t.status.absent}</dt>
+                <dd className="font-display text-[18px] font-extrabold text-absent-ink tabular-nums">
+                  {todaySummary.absent}
+                </dd>
+              </div>
+              <div className="py-1.5 flex items-center justify-between gap-2">
+                <dt className="font-medium text-ink-muted">{t.status.leave}</dt>
+                <dd className="font-display text-[18px] font-extrabold text-leave-ink tabular-nums">
+                  {todaySummary.leave}
+                </dd>
+              </div>
+            </dl>
           </div>
         </BentoCard>
       </div>
 
-      {/* Unsubmitted Sessions Reminder Strip */}
+      {/* Unsubmitted Sessions Reminder */}
       {unsubmittedSessions.length > 0 && (
-        <BentoCard className="p-5 border-late/40 bg-late-soft space-y-3">
+        <section className="p-4 sm:p-5 rounded-[16px] bg-late-soft space-y-3">
           <div className="flex items-center gap-2 text-late-ink">
-            <Clock className="w-5 h-5 shrink-0 text-late" />
-            <h2 className="font-display text-[18px] font-bold">
+            <Clock className="w-5 h-5 shrink-0 text-late" aria-hidden="true" />
+            <h2 className="font-display text-[17px] font-bold">
               {t.dashboard.unsubmittedReminders} ({unsubmittedSessions.length})
             </h2>
           </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="divide-y divide-late/20">
             {unsubmittedSessions.slice(0, 6).map((s) => (
               <div
                 key={s.id}
-                className="p-3.5 rounded-[14px] bg-surface border border-line flex items-center justify-between gap-2"
+                className="py-2.5 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
                   <p className="font-bold text-[15px] text-ink truncate">{s.className}</p>
@@ -282,13 +325,13 @@ export const LecturerDashboard: React.FC<{
                     {s.date} · {s.startTime}
                   </p>
                 </div>
-                <Button size="sm" onClick={() => onNavigate('attendance', s.id)}>
+                <Button variant="secondary" size="sm" onClick={() => onNavigate('attendance', s.id)}>
                   {t.dashboard.openSession}
                 </Button>
               </div>
             ))}
           </div>
-        </BentoCard>
+        </section>
       )}
 
       {/* Other Scheduled Classes Today */}
@@ -296,17 +339,17 @@ export const LecturerDashboard: React.FC<{
         <BentoCard className="p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <CalendarClock className="w-5 h-5 text-violet" />
+              <CalendarClock className="w-5 h-5 text-violet" aria-hidden="true" />
               <h2 className="font-display text-[18px] font-bold text-ink">
                 {t.dashboard.otherClassesToday}
               </h2>
             </div>
-            <Button variant="secondary" size="sm" onClick={() => onNavigate('timetable')}>
+            <Button variant="ghost" size="sm" onClick={() => onNavigate('timetable')}>
               {t.dashboard.viewTimetable}
             </Button>
           </div>
 
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="divide-y divide-line">
             {otherTodaySlots.map((slot) => {
               const existing =
                 sessions.find(
@@ -314,48 +357,46 @@ export const LecturerDashboard: React.FC<{
                 ) ?? null;
               const isLive = existing?.status === 'open';
               const stripEntries = buildRollStrip(slot.classId, existing);
+              const unmarked = stripEntries.filter((e) => e.status === 'unmarked').length;
 
               return (
-                <BentoCard
+                <div
                   key={slot.id}
-                  variant={isLive ? 'live' : 'default'}
-                  interactive
-                  className="p-4 flex flex-col justify-between gap-3"
+                  className="py-4 first:pt-1 last:pb-1 flex flex-col md:flex-row md:items-center justify-between gap-4"
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`text-[14px] font-bold tabular-nums ${
-                          isLive ? 'text-ink' : 'text-violet-ink'
-                        }`}
-                      >
-                        {slot.startTime} – {slot.endTime}
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-[14px]">
+                      <span className="font-bold tabular-nums text-violet-ink">
+                        {slot.startTime}–{slot.endTime}
                       </span>
-                      {existing ? (
-                        <StatusBadge status={isLive ? 'live' : existing.status} />
-                      ) : (
-                        <span className="text-[13px] font-medium text-ink-muted">
-                          {t.common.room} {slot.roomCode}
+                      <span aria-hidden="true" className="text-ink-muted">·</span>
+                      <span className="font-medium text-ink-muted">
+                        {t.common.room} {slot.roomCode}
+                      </span>
+                      {existing && <StatusBadge status={isLive ? 'live' : existing.status} />}
+                      {unmarked > 0 && (
+                        <span className="text-[13px] font-medium text-ink-muted tabular-nums">
+                          · {t.dashboard.unmarkedCount.replace('{count}', String(unmarked))}
                         </span>
                       )}
                     </div>
-                    <div>
-                      <p className="font-display font-bold text-[17px] text-ink">{slot.className}</p>
-                      <p className="text-[14px] text-ink-muted">{slot.subjectName}</p>
+                    <p className="font-display font-bold text-[17px] text-ink">{slot.className}</p>
+                    <p className="text-[14px] text-ink-muted">{slot.subjectName}</p>
+                    <div className="pt-1 max-w-md">
+                      <RollStrip entries={stripEntries} compact />
                     </div>
-                    <RollStrip entries={stripEntries} compact />
                   </div>
                   <Button
-                    variant={isLive ? 'lime' : 'primary'}
+                    variant={isLive ? 'lime' : 'secondary'}
                     size="sm"
                     disabled={busyId === slot.id}
                     onClick={() => onStartFromTimetable(slot)}
-                    className="w-full"
+                    className="w-full md:w-auto shrink-0 whitespace-nowrap"
                   >
                     <Play className="w-4 h-4" />
                     <span>{existing ? t.dashboard.resumeAttendance : t.dashboard.takeAttendance}</span>
                   </Button>
-                </BentoCard>
+                </div>
               );
             })}
           </div>
@@ -365,7 +406,7 @@ export const LecturerDashboard: React.FC<{
       {/* 7-Session Stacked Attendance Trend Chart */}
       <AttendanceTrendChart sessions={sessions} records={records} maxBars={7} />
 
-      {/* Lower 12-Col Bento Analytics Row */}
+      {/* Lower Analytics Row */}
       <div className="grid lg:grid-cols-12 gap-5">
         <BentoCard className="lg:col-span-7 p-5 space-y-4">
           <h3 className="font-display text-[18px] font-bold text-ink">{t.dashboard.classTrends}</h3>
@@ -404,7 +445,7 @@ export const LecturerDashboard: React.FC<{
         <BentoCard className="lg:col-span-5 p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <TrendingDown className="w-5 h-5 text-absent shrink-0" />
+              <TrendingDown className="w-5 h-5 text-absent shrink-0" aria-hidden="true" />
               <h3 className="font-display text-[18px] font-bold text-ink truncate">
                 {t.dashboard.belowThreshold} (&lt; {threshold}%)
               </h3>
@@ -418,17 +459,17 @@ export const LecturerDashboard: React.FC<{
           </div>
           {belowThresholdStudents.length === 0 ? (
             <div className="p-6 text-center space-y-2">
-              <CheckCircle2 className="w-8 h-8 mx-auto text-present" />
+              <CheckCircle2 className="w-8 h-8 mx-auto text-present" aria-hidden="true" />
               <p className="text-[15px] font-semibold text-ink">
                 {t.dashboard.allStudentsHealthy.replace('{threshold}', String(threshold))}
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="divide-y divide-line">
               {belowThresholdStudents.slice(0, 8).map((st) => (
                 <div
                   key={st.email}
-                  className="p-3.5 rounded-[14px] border border-absent/30 bg-absent-soft flex items-center justify-between gap-3"
+                  className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <AvatarChip name={st.name} seed={st.email} size="sm" />
@@ -448,6 +489,6 @@ export const LecturerDashboard: React.FC<{
           )}
         </BentoCard>
       </div>
-    </>
+    </div>
   );
 };

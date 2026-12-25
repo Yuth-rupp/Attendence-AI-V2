@@ -48,7 +48,10 @@ Copy `.env.example` to `.env` for local or production deployment:
 
 | Variable | Required | Description |
 | :--- | :--- | :--- |
-| `INITIAL_ADMIN_EMAIL` | Optional | Verified Google email allowed to bootstrap the first Administrator account. |
+| `INITIAL_ADMIN_EMAIL` | Optional | Verified Google email returned as bootstrap admin by `GET /api/bootstrap/status` (also create `/system/bootstrap` in Firestore so rules recognize it without hardcoding any email in source). |
+| `PORT` | Optional | HTTP port for `server.ts` (defaults to `3000`). |
+
+**Runtime requirement:** Node.js **22.18+** (configured in `package.json` `engines`) to run `server.ts` natively with `NODE_ENV=production node server.ts`.
 
 ### Commands
 
@@ -59,9 +62,15 @@ npm run build      # Build production frontend bundle into dist/
 npm run start      # Start production server (NODE_ENV=production node server.ts)
 npm run lint       # TypeScript strict type-check
 npm run lint:rules # Lint firestore.rules with @firebase/eslint-plugin-security-rules
-npm test           # Run Express API & utility security tests (Vitest)
+npm test           # Run Express API, security & reliability tests (Vitest)
 npm run test:rules # Run real Firestore Emulator security rules tests (requires Java)
 ```
+
+### Hosting Security Headers (`server.ts`)
+- Applied to **both web pages and `/api/*`**: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(self), microphone=(), geolocation=()`, `Strict-Transport-Security`, and `Cross-Origin-Opener-Policy: same-origin-allow-popups` (keeps Google `signInWithPopup` working).
+- `X-Powered-By` is disabled. `X-Frame-Options` and CSP `frame-ancestors` are intentionally omitted so preview/embedded iframes continue to work.
+- Production responses include a tailored `Content-Security-Policy` allowing Google Fonts, Firebase Auth/Firestore HTTPS & WebSockets, Google profile images, QR `data:`/`blob:` images, camera `blob:` streams, and the PWA service worker.
+- Caching: `no-store` for `/api/*` and `index.html`, `no-cache` for `sw.js`/`manifest.webmanifest`/`workbox-*.js`, and `1y, immutable` for hashed `/assets/*`.
 
 ---
 
@@ -85,18 +94,19 @@ npm run test:rules # Run real Firestore Emulator security rules tests (requires 
 
 | Collection | Admin | HoD | Lecturer | Class Monitor | Student |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `users/{uid}` | Read/Write | Read own dept | Read staff/students | Read own | Read own; update UI prefs only |
+| `system/bootstrap` | Console-only | None | None | None | None |
+| `users/{uid}` | Read/Write | Read own dept | Read staff/students | Read own | Read own; update UI prefs allowlist only |
 | `invites/{email}` | Full CRUD | None | None | None | Read own email; link UID once |
 | `departments`, `subjects`, `academicYears`, `semesters`, `rooms`, `holidays` | Read/Write | Read | Read | Read | Read |
 | `classes/{classId}` | Read/Write | Read own dept | Read own (`lecturerUid`), edit `lateThresholdMinutes` | Read own (`monitorUid`) | Get enrolled classes only |
 | `enrolments/{id}` | Read/Write | Read own dept | Read own classes | Read own class | Read own; link UID once |
 | `timetableEntries/{id}` | Full CRUD | Read own dept | Read own | Read own class | Read enrolled classes |
-| `sessions/{id}` | Read/Create/Update | Read own dept | Read/Create/Update own; Substitute limited to assigned session only (no create); `openedAtTs` server-stamped on open & immutable | Read/Create/Update own `draft` only (cannot submit) | Get enrolled sessions |
+| `sessions/{id}` | Read/Create/Update (`version + 1`) | Read own dept | Read/Create/Update own (`version + 1`); Substitute limited to assigned session only (no create); `openedAtTs` server-stamped on open & immutable | Read/Create/Update own `draft` only (cannot submit) | Get enrolled sessions |
 | `sessions/{id}/private/qr` | Read/Write/Delete | None | Primary/Substitute of `open` session only (max 45s expiry, `updatedAt == request.time`) | None | **Denied (no read/list/write)** |
-| `attendanceRecords/{id}` | Read/Write | Read own dept; mark `leave` on approval | Read/Write own & substitute sessions (reason required after submit) | Read/Write own `draft` sessions only | Read own; QR `create`-only once per open session with valid private code, server timestamp, exact 21 fields & calculated status (never update/delete) |
-| `leaveRequests/{id}` | Read/Review | Read/Review own dept | Read/Review own classes | None | Read/Create own (`pending` only) |
-| `notifications/{id}` | Own read/mark-read | Own read/mark-read | Own read/mark-read | Own read/mark-read | Own read/mark-read |
-| `auditLogs/{id}` | Read + Append | Append own actions | Append own actions | Append own actions | Append own actions (update/delete always denied) |
+| `attendanceRecords/{id}` | Read/Write (active enrolment & immutable keys) | Read own dept; mark `leave` on approval | Read/Write own & substitute sessions (reason required after submit, active enrolment & immutable keys) | Read/Write own `draft` sessions only | Read own; QR `create`-only once per open session with valid private code, server timestamp, exact 21 fields & calculated status (never update/delete) |
+| `leaveRequests/{id}` | Read/Review (review fields only) | Read/Review own dept (review fields only) | Read/Review own classes (review fields only) | None | Read/Create own (`pending`, matching class & profile name) |
+| `notifications/{id}` | Own read/mark-read; create scoped | Own read/mark-read; create scoped to dept | Own read/mark-read; create scoped to class/dept | Own read/mark-read | Own read/mark-read; create only for lecturer of own leave request |
+| `auditLogs/{id}` | Read + Append (`createdAt == request.time`) | Append allowed actions | Append allowed actions | Append allowed actions | Append allowed actions (update/delete always denied) |
 | `settings/system` | Read/Write | Read | Read | Read | Read |
 
 ---
@@ -112,10 +122,72 @@ npm run test:rules # Run real Firestore Emulator security rules tests (requires 
 
 ---
 
-## Manual Launch Checklist
+## Production Deploy Steps
 
-- [ ] **Review & Deploy Firestore Rules**: Audit `firestore.rules`, run `npm run lint:rules` and `npm run test:rules`, then deploy via `firebase deploy --only firestore:rules`.
-- [ ] **Configure Firebase Authorized Domains**: In Firebase Console -> Authentication -> Settings -> Authorized domains, add your production college domain(s).
-- [ ] **Set Environment Variables**: Set `INITIAL_ADMIN_EMAIL` in your hosting environment.
-- [ ] **Schedule Backups**: Enable automated Cloud Firestore scheduled exports or weekly Admin JSON backup downloads.
-- [ ] **Run Security Verification**: Run `npm run lint`, `npm test`, `npm run test:rules`, and `npm run build` before every release.
+1. **Install & generate lockfile (recommended before shipping)**:
+   - Run `npm install` on a machine with Node 22+ to generate and commit `package-lock.json`, then run `npm audit --omit=dev` (review any advisories manually—avoid `npm audit fix --force`).
+2. **Create `/system/bootstrap` in Firestore BEFORE deploying rules**:
+   - In the Firebase Console -> Firestore -> select your database ID from `firebase-applet-config.json`.
+   - Create document `system/bootstrap` with field: `adminEmail` (string, lowercase verified Google email).
+   - Confirm you already have an active `/users/{uid}` doc with `role: "admin"` OR match `system/bootstrap.adminEmail` so you cannot be locked out.
+3. **Run all automated checks (on a machine with Java 17+ for the Firestore emulator)**:
+   ```bash
+   npm run lint
+   npm run lint:rules
+   npm test
+   npm run test:rules
+   npm run build
+   ```
+4. **Deploy Firestore rules & composite indexes**:
+   ```bash
+   firebase deploy --only firestore:rules,firestore:indexes
+   ```
+   Wait until all indexes show **Enabled** in Firebase Console -> Firestore -> Indexes before opening high-traffic views.
+5. **Configure Firebase Authorized Domains**:
+   - Firebase Console -> Authentication -> Settings -> Authorized domains -> add your production domain(s).
+6. **Deploy & start the Node.js host**:
+   - Set `INITIAL_ADMIN_EMAIL` (and `PORT` if required by your host) in hosting environment variables.
+   - Run `npm run build` followed by `npm run start` (`NODE_ENV=production node server.ts`).
+   - Verify `GET /api/health` returns `{ "status": "ok", "timezone": "Asia/Phnom_Penh" }` and confirm web responses include `X-Content-Type-Options: nosniff` and `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
+
+---
+
+## Manual Test Checklist (Per Role)
+
+Run this checklist after deploying rules and indexes (and repeat key UI checks in both **Light / Dark mode** and **English / Khmer** on a mobile viewport):
+
+### Admin
+- [ ] Sign in with the bootstrap admin Google account; confirm access is granted and `/users/{uid}` exists.
+- [ ] Create/edit an invite, department, class, room, semester, and holiday.
+- [ ] Upload a student CSV via preview; confirm invalid rows show clear line errors and valid rows import cleanly.
+- [ ] Open Audit Logs; confirm entries append cleanly and Load More pagination works.
+- [ ] Download Full JSON Backup and verify an audit entry is written.
+
+### Head of Department (HoD)
+- [ ] Confirm only own-department classes, students, sessions, reports, and leave requests appear.
+- [ ] Approve/reject a student leave request; confirm matching attendance record updates to `leave` and cannot exceed atomic cap without warning.
+- [ ] Filter Reports by semester and export a formula-safe CSV.
+- [ ] Confirm Admin/Invite controls and other departments are inaccessible.
+
+### Lecturer
+- [ ] Open Home -> confirm live/next class Roll Strip renders and **Start / Resume Session** works.
+- [ ] Mark students Present / Late / Absent / Leave with **Mark All Present**, **Undo**, and submit roll call; confirm optimistic `version + 1` and saved indicator.
+- [ ] Edit a submitted record; confirm a **correction reason** is mandatory.
+- [ ] Open Live QR Projector modal; confirm QR rotates every 30 seconds and subtitle reads *"Code refreshes every 30 seconds."*
+- [ ] Verify timetable clash warning appears when double-booking a room/lecturer/class.
+
+### Class Monitor
+- [ ] Confirm only assigned class(es) appear.
+- [ ] Start a `draft` session and mark manual attendance offline; refresh/reconnect and verify local draft persists and syncs.
+- [ ] Confirm monitor cannot finalize/submit a session, open QR check-in, or review leave requests.
+
+### Student
+- [ ] Open Home -> confirm Miss Buffer / recovery count appears first (excluding approved `leave` from countable total).
+- [ ] Open **Scan to check in** with camera (and test expired/invalid QR error handling); confirm Present/Late full-screen confirmation overlay appears and duplicate check-in is blocked.
+- [ ] Submit a leave request and confirm notification reaches the class lecturer.
+- [ ] Confirm Settings lets the student toggle language/theme/guide only (name and role cannot be changed).
+
+### Cross-Cutting
+- [ ] **Demo Mode**: Enter as Lecturer and Student, switch across all 5 roles, confirm zero writes touch live Firestore.
+- [ ] **Error recovery**: Confirm navigating between all tabs loads smoothly with no dynamic-import failures.
+- [ ] **Accessibility**: Confirm 44px+ touch targets (48px on roll-call buttons), icon+label statuses, readable contrast in light & dark modes, and clean Khmer font wrapping.

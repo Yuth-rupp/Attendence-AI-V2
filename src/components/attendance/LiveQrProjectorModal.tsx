@@ -66,7 +66,7 @@ export const LiveQrProjectorModal: React.FC<{
       aria-label={t.attendance.projectorTitle}
     >
       {/* Top Projector Bar */}
-      <header className="rc-hero-glow px-5 sm:px-8 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+      <header className="px-5 sm:px-8 py-4 border-b border-white/15 flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-0.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <StatusBadge status="live" />
@@ -130,7 +130,7 @@ export const LiveQrProjectorModal: React.FC<{
             />
             <div>
               <p className="text-[15px] font-bold text-bar-ink">{t.attendance.rotatesIn}</p>
-              <p className="text-[13px] text-bar-muted">{t.attendance.projectorSubtitle}</p>
+              <p className="text-[13px] text-bar-muted">{t.auth.featureQrDesc}</p>
             </div>
           </div>
         </div>

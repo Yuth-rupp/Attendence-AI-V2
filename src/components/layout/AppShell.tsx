@@ -348,13 +348,13 @@ export const AppShell: React.FC<{
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="w-full min-h-[40px] px-3 rounded-full rc-glass border border-line-strong text-[13px] font-semibold text-ink-muted hover:text-ink flex items-center justify-between gap-2 cursor-pointer transition-colors"
+              className="w-full min-h-[42px] px-3 rounded-[12px] bg-surface-subtle border border-line text-[13px] font-semibold text-ink-muted hover:text-ink flex items-center justify-between gap-2 cursor-pointer transition-colors whitespace-nowrap"
             >
               <span className="inline-flex items-center gap-2 truncate">
                 <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{t.command.trigger}</span>
               </span>
-              <kbd className="px-1.5 py-0.5 rounded-[6px] bg-surface-subtle border border-line text-[11px] font-bold text-ink-muted">
+              <kbd className="px-1.5 py-0.5 rounded-[6px] bg-surface border border-line text-[11px] font-bold text-ink-muted">
                 ⌘K
               </kbd>
             </button>
@@ -408,8 +408,8 @@ export const AppShell: React.FC<{
 
         {/* Main Content Column */}
         <div className="flex-1 flex flex-col min-w-0">
-          {/* Compact Frosted-Glass Sticky Top Header */}
-          <header className="no-print sticky top-0 z-30 rc-glass border-b px-3 sm:px-6 min-h-[60px] py-2 flex items-center justify-between gap-2">
+          {/* Solid Sticky Top Header */}
+          <header className="no-print sticky top-0 z-30 bg-surface border-b border-line px-3 sm:px-6 min-h-[58px] py-2 flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1 flex items-center gap-3">
               <div className="lg:hidden w-9 h-9 rounded-[12px] bg-violet text-white flex items-center justify-center shrink-0">
                 <GraduationCap className="w-5 h-5" aria-hidden="true" />
@@ -426,19 +426,14 @@ export const AppShell: React.FC<{
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {/* Mobile/tablet Quick jump trigger only — desktop uses the left sidebar trigger */}
               <button
                 type="button"
                 onClick={() => setCmdOpen(true)}
                 aria-label={t.command.trigger}
-                className="min-w-[44px] min-h-[44px] px-3 flex items-center justify-center gap-2 rounded-full border border-line-strong bg-surface/90 text-ink hover:bg-surface-subtle transition-all duration-150 cursor-pointer active:scale-[0.97]"
+                className="lg:hidden min-w-[44px] min-h-[44px] px-3 flex items-center justify-center gap-2 rounded-full border border-line-strong bg-surface text-ink hover:bg-surface-subtle transition-colors cursor-pointer active:scale-[0.97]"
               >
                 <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="hidden md:inline text-[13px] font-semibold text-ink-muted">
-                  {t.command.trigger}
-                </span>
-                <kbd className="hidden md:inline px-1.5 py-0.5 rounded-[6px] bg-surface-subtle border border-line text-[11px] font-bold text-ink-muted">
-                  ⌘K
-                </kbd>
               </button>
 
               <button
@@ -568,16 +563,16 @@ export const AppShell: React.FC<{
             </div>
           </header>
 
-          <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-28 lg:pb-8 max-w-7xl w-full mx-auto">
+          <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-32 lg:pb-8 max-w-7xl w-full mx-auto">
             {children}
           </main>
         </div>
       </div>
 
-      {/* Floating Frosted-Glass Mobile Bottom Dock: 4 primary items + "More" */}
+      {/* Solid Mobile Bottom Navigation Bar: 4 primary items + "More" */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="no-print lg:hidden fixed bottom-2.5 inset-x-2.5 z-30 rc-glass border rounded-[20px] rc-shadow-float px-1.5 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-5 items-stretch gap-0.5"
+        className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-line px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-5 items-stretch gap-0.5"
       >
         {primaryMobileNav.map((item) => {
           const Icon = item.icon;
@@ -588,14 +583,14 @@ export const AppShell: React.FC<{
               type="button"
               onClick={() => handleSelectNav(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 px-1 rounded-[14px] transition-all duration-150 cursor-pointer active:scale-[0.96] ${
+              className={`min-h-[50px] flex flex-col items-center justify-center gap-0.5 px-1 rounded-[12px] transition-colors cursor-pointer active:scale-[0.96] ${
                 isActive
-                  ? 'bg-violet text-white font-bold rc-shadow-card'
-                  : 'text-ink-muted font-medium hover:text-ink hover:bg-surface-subtle/70'
+                  ? 'bg-violet text-white font-bold'
+                  : 'text-ink-muted font-medium hover:text-ink hover:bg-surface-subtle'
               }`}
             >
               <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
-              <span className="text-[12px] leading-[1.35] whitespace-nowrap">
+              <span className="text-[11px] leading-[1.3] whitespace-nowrap truncate max-w-full">
                 {t.navShort[item.labelKey]}
               </span>
             </button>
@@ -608,14 +603,14 @@ export const AppShell: React.FC<{
           aria-expanded={moreOpen}
           aria-haspopup="dialog"
           aria-label={t.navShort.more}
-          className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 px-1 rounded-[14px] transition-all duration-150 cursor-pointer active:scale-[0.96] ${
+          className={`min-h-[50px] flex flex-col items-center justify-center gap-0.5 px-1 rounded-[12px] transition-colors cursor-pointer active:scale-[0.96] ${
             isOverflowActive || moreOpen
-              ? 'bg-violet text-white font-bold rc-shadow-card'
-              : 'text-ink-muted font-medium hover:text-ink hover:bg-surface-subtle/70'
+              ? 'bg-violet text-white font-bold'
+              : 'text-ink-muted font-medium hover:text-ink hover:bg-surface-subtle'
           }`}
         >
           <MoreHorizontal className="w-5 h-5 shrink-0" aria-hidden="true" />
-          <span className="text-[12px] leading-[1.35] whitespace-nowrap">{t.navShort.more}</span>
+          <span className="text-[11px] leading-[1.3] whitespace-nowrap truncate max-w-full">{t.navShort.more}</span>
         </button>
       </nav>
 

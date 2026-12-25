@@ -92,26 +92,25 @@ export const AuthGateView: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-paper text-ink rc-bg-grid">
-      <header className="flex items-center justify-between px-4 sm:px-8 py-4 max-w-6xl w-full mx-auto">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-[14px] bg-violet text-white flex items-center justify-center shrink-0 rc-shadow-card">
-            <GraduationCap className="w-6 h-6" />
+    <div className="min-h-screen flex flex-col bg-paper text-ink">
+      <header className="flex items-center justify-between px-4 sm:px-8 py-3.5 max-w-6xl w-full mx-auto">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-[12px] bg-violet text-white flex items-center justify-center shrink-0">
+            <GraduationCap className="w-5 h-5" />
           </div>
-          <div>
-            <span className="block font-display text-[19px] font-extrabold text-ink leading-tight">
+          <div className="min-w-0">
+            <span className="block font-display text-[19px] font-extrabold text-ink leading-tight truncate">
               {t.appName}
             </span>
-            <span className="block text-[13px] font-medium text-ink-muted">{t.tagline}</span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Button
             variant="secondary"
             size="sm"
             onClick={() => setLang(lang === 'en' ? 'km' : 'en')}
             aria-label={t.common.languageLabel}
-            className="rounded-full"
+            className="rounded-[10px] whitespace-nowrap"
           >
             <Languages className="w-4 h-4" />
             <span>{lang === 'en' ? 'ភាសាខ្មែរ' : 'English'}</span>
@@ -121,14 +120,14 @@ export const AuthGateView: React.FC = () => {
             size="sm"
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? t.common.lightMode : t.common.darkMode}
-            className="rounded-full"
+            className="rounded-[10px]"
           >
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </Button>
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-8 py-6 sm:py-10">
+      <main className="flex-1 flex items-start lg:items-center justify-center px-4 sm:px-8 py-4 sm:py-8">
         {accessState === 'denied' ? (
           <Card className="max-w-md w-full p-6 sm:p-8 space-y-4 text-center">
             <div className="w-14 h-14 mx-auto rounded-[16px] bg-late-soft text-late border border-late/30 flex items-center justify-center">
@@ -138,7 +137,7 @@ export const AuthGateView: React.FC = () => {
               {t.accessNotGrantedTitle}
             </h1>
             {firebaseUser?.email && (
-              <p className="text-[14px] font-medium px-3 py-1.5 rounded-full bg-surface-subtle text-ink inline-block border border-line">
+              <p className="text-[14px] font-medium px-3 py-1.5 rounded-[10px] bg-surface-subtle text-ink inline-block">
                 {firebaseUser.email}
               </p>
             )}
@@ -170,108 +169,37 @@ export const AuthGateView: React.FC = () => {
             </Button>
           </Card>
         ) : (
-          <div className="max-w-6xl w-full space-y-5">
+          <div className="max-w-6xl w-full space-y-6">
             {authError && <ErrorBanner message={authError} />}
 
-            <div className="grid lg:grid-cols-12 gap-6 items-start">
-              {/* Left Column: Asymmetric Bento Hero + Interactive RollStrip + Feature Micro-Tiles */}
-              <div className="lg:col-span-7 space-y-5">
-                <div className="space-y-3">
-                  <div className="inline-flex items-center gap-2">
-                    <StatusBadge status="live" />
-                    <span className="text-[14px] font-semibold text-ink-muted">{t.appName}</span>
-                  </div>
-                  <h1 className="font-display text-[36px] sm:text-[46px] font-extrabold text-ink leading-[1.08]">
+            <div className="grid lg:grid-cols-12 gap-8 items-start">
+              {/* Mobile-first above-the-fold Sign-In + Demo column */}
+              <div className="order-1 lg:order-2 lg:col-span-5 space-y-5">
+                <div className="lg:hidden space-y-1.5">
+                  <h1 className="font-display text-[30px] font-extrabold text-ink leading-[1.12]">
                     {t.tagline}
                   </h1>
-                  <p className="text-[16px] sm:text-[17px] text-ink-muted leading-relaxed max-w-2xl">
+                  <p className="text-[15px] text-ink-muted leading-relaxed">
                     {t.auth.productSummary}
                   </p>
                 </div>
 
-                {/* Interactive Mini RollStrip Preview Bento Tile */}
-                <BentoCard variant="live" className="p-5 space-y-3.5 rc-hero-glow">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-display text-[17px] font-extrabold text-ink">
-                        {t.auth.livePreviewTitle}
-                      </p>
-                      <p className="text-[13px] font-medium text-ink-muted">
-                        {t.auth.livePreviewHint}
-                      </p>
-                    </div>
-                    <StatusBadge status="live" />
-                  </div>
-                  <RollStrip
-                    entries={previewEntries}
-                    showLegend
-                    recentId={recentPreviewId}
-                    onSelectEntry={handleTogglePreviewBlock}
-                  />
-                </BentoCard>
-
-                {/* 3 Feature Bento Micro-Tiles */}
-                <div className="grid sm:grid-cols-3 gap-3.5">
-                  <BentoCard className="p-4 space-y-2">
-                    <div className="w-9 h-9 rounded-[11px] bg-violet-soft text-violet-ink flex items-center justify-center border border-violet/20">
-                      <QrCode className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <p className="font-display text-[15px] font-bold text-ink">
-                      {t.auth.featureQrTitle}
+                {/* Primary College Sign-In Block */}
+                <div className="p-6 rounded-[20px] bg-surface border border-line-strong rc-shadow-card space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="font-display text-[21px] font-extrabold text-ink leading-tight">
+                      {t.auth.collegeSignInTitle}
+                    </h2>
+                    <p className="text-[14px] text-ink-muted leading-relaxed">
+                      {t.auth.collegeSignInDesc}
                     </p>
-                    <p className="text-[13px] text-ink-muted leading-snug">
-                      {t.auth.featureQrDesc}
-                    </p>
-                  </BentoCard>
-
-                  <BentoCard className="p-4 space-y-2">
-                    <div className="w-9 h-9 rounded-[11px] bg-present-soft text-present-ink flex items-center justify-center border border-present/25">
-                      <Languages className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <p className="font-display text-[15px] font-bold text-ink">
-                      {t.auth.featureBilingualTitle}
-                    </p>
-                    <p className="text-[13px] text-ink-muted leading-snug">
-                      {t.auth.featureBilingualDesc}
-                    </p>
-                  </BentoCard>
-
-                  <BentoCard className="p-4 space-y-2">
-                    <div className="w-9 h-9 rounded-[11px] bg-leave-soft text-leave-ink flex items-center justify-center border border-leave/25">
-                      <CalendarCheck2 className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <p className="font-display text-[15px] font-bold text-ink">
-                      {t.auth.featureTimetableTitle}
-                    </p>
-                    <p className="text-[13px] text-ink-muted leading-snug">
-                      {t.auth.featureTimetableDesc}
-                    </p>
-                  </BentoCard>
-                </div>
-              </div>
-
-              {/* Right Column: Elevated College Sign-In + Prominent Live Demo */}
-              <div className="lg:col-span-5 space-y-4">
-                <BentoCard variant="hero" className="p-6 space-y-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-11 h-11 rounded-[14px] bg-violet text-white flex items-center justify-center shrink-0 rc-shadow-card">
-                      <GraduationCap className="w-6 h-6" />
-                    </div>
-                    <div className="space-y-1">
-                      <h2 className="font-display text-[20px] font-bold text-ink leading-tight">
-                        {t.auth.collegeSignInTitle}
-                      </h2>
-                      <p className="text-[14px] text-ink-muted leading-relaxed">
-                        {t.auth.collegeSignInDesc}
-                      </p>
-                    </div>
                   </div>
 
                   <Button
                     size="lg"
                     onClick={() => void handleGoogle()}
                     disabled={busy}
-                    className="w-full"
+                    className="w-full min-h-[52px]"
                   >
                     <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
                       <path
@@ -288,7 +216,7 @@ export const AuthGateView: React.FC = () => {
                       />
                       <path
                         fill="currentColor"
-                        d="M12.17 5.97c1.47 0 2.79.51 3.83 1.5l2.87-2.87C17.13 2.98 14.87 2 12.17 2a10 10 0 0 0-8.96 5.52l3.35 2.58c.79-2.37 3-4.13 5.61-4.13z"
+                        d="M12.17 5.97c1.47 0 2.79.51 3.83 1.5l2.87-2.87C17.13 2.98 14.87 2 12.17 2a10 10 0 0 0-8.96 5.52l3.35-2.58c.79-2.37 3-4.13 5.61-4.13z"
                       />
                     </svg>
                     <span>{busy ? t.signingIn : t.signInWithGoogle}</span>
@@ -297,63 +225,130 @@ export const AuthGateView: React.FC = () => {
                   <p className="text-[13px] text-ink-muted leading-snug">
                     {t.auth.inviteOnlyNote}
                   </p>
-                </BentoCard>
 
-                {/* Try the Live Demo — Equally Prominent */}
-                <BentoCard variant="hero" className="p-6 space-y-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-11 h-11 rounded-[14px] bg-lime text-lime-ink border border-lime-border flex items-center justify-center shrink-0">
-                      <FlaskConical className="w-6 h-6" />
-                    </div>
-                    <div className="space-y-1">
-                      <h2 className="font-display text-[20px] font-bold text-ink leading-tight">
+                  {/* Demo Mode Section separated by hairline divider instead of a second heavy card */}
+                  <div className="pt-4 border-t border-line space-y-3">
+                    <div className="flex items-center gap-2 text-ink">
+                      <FlaskConical className="w-4 h-4 text-violet shrink-0" aria-hidden="true" />
+                      <h2 className="font-display text-[17px] font-bold leading-tight">
                         {t.auth.tryDemoTitle}
                       </h2>
-                      <p className="text-[14px] text-ink-muted leading-relaxed">
-                        {t.auth.tryDemoDesc}
-                      </p>
                     </div>
-                  </div>
+                    <p className="text-[13px] text-ink-muted leading-relaxed">
+                      {t.auth.tryDemoDesc}
+                    </p>
 
-                  <div className="grid sm:grid-cols-2 gap-2.5">
-                    <Button
-                      size="lg"
-                      variant="lime"
-                      onClick={() => enterDemoMode('lecturer')}
-                      className="w-full"
-                    >
-                      <BookOpenCheck className="w-5 h-5" />
-                      <span>{t.auth.enterAsLecturer}</span>
-                    </Button>
-                    <Button
-                      size="lg"
-                      variant="secondary"
-                      onClick={() => enterDemoMode('student')}
-                      className="w-full"
-                    >
-                      <UserRound className="w-5 h-5" />
-                      <span>{t.auth.enterAsStudent}</span>
-                    </Button>
-                  </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <Button
+                        size="md"
+                        variant="lime"
+                        onClick={() => enterDemoMode('lecturer')}
+                        className="w-full min-h-[48px] text-[14px]"
+                      >
+                        <BookOpenCheck className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{t.auth.enterAsLecturer}</span>
+                      </Button>
+                      <Button
+                        size="md"
+                        variant="secondary"
+                        onClick={() => enterDemoMode('student')}
+                        className="w-full min-h-[48px] text-[14px]"
+                      >
+                        <UserRound className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{t.auth.enterAsStudent}</span>
+                      </Button>
+                    </div>
 
-                  <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[13px] font-medium text-ink-muted">
-                      {t.auth.moreRolesLabel}
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[12px] font-medium text-ink-muted mr-1">
+                        {t.auth.moreRolesLabel}:
+                      </span>
                       {(['admin', 'hod', 'class_monitor'] as UserRole[]).map((role) => (
                         <button
                           key={role}
                           type="button"
                           onClick={() => enterDemoMode(role)}
-                          className="min-h-[36px] px-3 py-1 rounded-full bg-surface-subtle hover:bg-violet-soft hover:text-violet-ink border border-line text-[13px] font-semibold text-ink transition-colors cursor-pointer active:scale-[0.97]"
+                          className="min-h-[36px] px-2.5 py-1 rounded-[10px] bg-surface-subtle hover:bg-violet-soft hover:text-violet-ink text-[13px] font-semibold text-ink transition-colors cursor-pointer"
                         >
                           {t.roles[role]}
                         </button>
                       ))}
                     </div>
                   </div>
+                </div>
+              </div>
+
+              {/* Hero + Interactive Roll Strip + Feature Overview (below fold on mobile, left on desktop) */}
+              <div className="order-2 lg:order-1 lg:col-span-7 space-y-6">
+                <div className="hidden lg:block space-y-3">
+                  <p className="text-[14px] font-semibold text-violet-ink">{t.appName}</p>
+                  <h1 className="font-display text-[46px] font-extrabold text-ink leading-[1.06]">
+                    {t.tagline}
+                  </h1>
+                  <p className="text-[17px] text-ink-muted leading-relaxed max-w-xl">
+                    {t.auth.productSummary}
+                  </p>
+                </div>
+
+                {/* Solid Color-Block Hero featuring Rollcall's signature Roll Strip */}
+                <BentoCard variant="live" className="p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="font-display text-[19px] font-extrabold text-lime-ink">
+                        {t.auth.livePreviewTitle}
+                      </p>
+                      <p className="text-[14px] font-medium text-lime-ink/80">
+                        {t.auth.livePreviewHint}
+                      </p>
+                    </div>
+                    <StatusBadge status="live" />
+                  </div>
+                  <RollStrip
+                    entries={previewEntries}
+                    showLegend
+                    recentId={recentPreviewId}
+                    onSelectEntry={handleTogglePreviewBlock}
+                  />
                 </BentoCard>
+
+                {/* Open-space feature strip separated by subtle hairlines (no redundant card boxes) */}
+                <div className="grid sm:grid-cols-3 gap-5 pt-2 border-t border-line">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 text-ink">
+                      <QrCode className="w-5 h-5 text-violet shrink-0" aria-hidden="true" />
+                      <p className="font-display text-[15px] font-bold">
+                        {t.auth.featureQrTitle}
+                      </p>
+                    </div>
+                    <p className="text-[14px] text-ink-muted leading-snug">
+                      {t.auth.featureQrDesc}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 text-ink">
+                      <Languages className="w-5 h-5 text-present shrink-0" aria-hidden="true" />
+                      <p className="font-display text-[15px] font-bold">
+                        {t.auth.featureBilingualTitle}
+                      </p>
+                    </div>
+                    <p className="text-[14px] text-ink-muted leading-snug">
+                      {t.auth.featureBilingualDesc}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 text-ink">
+                      <CalendarCheck2 className="w-5 h-5 text-leave shrink-0" aria-hidden="true" />
+                      <p className="font-display text-[15px] font-bold">
+                        {t.auth.featureTimetableTitle}
+                      </p>
+                    </div>
+                    <p className="text-[14px] text-ink-muted leading-snug">
+                      {t.auth.featureTimetableDesc}
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

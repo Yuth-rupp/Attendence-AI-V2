@@ -3,7 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut as fbSignOut, type User as
 import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
 import { auth, db, googleProvider } from '../firebase';
 import { fetchBootstrapStatus, fetchServerTime } from '../lib/api';
-import { createIsolatedDemoStore, getDemoUserForRole, type IsolatedDemoStore } from '../lib/demoData';
+import type { IsolatedDemoStore } from '../lib/demoData';
 import type { UserInvite, UserProfile, UserRole } from '../types/models';
 
 export type AccessState = 'loading' | 'signed_out' | 'authorized' | 'denied' | 'deactivated';
@@ -22,7 +22,7 @@ interface AuthContextValue {
   enterDemoMode: (role?: UserRole) => void;
   switchDemoRole: (role: UserRole) => void;
   exitDemoMode: () => void;
-  updateOwnPreferences: (prefs: Partial<Pick<UserProfile, 'preferredLanguage' | 'theme' | 'guideDismissed' | 'name'>>) => Promise<void>;
+  updateOwnPreferences: (prefs: Partial<Pick<UserProfile, 'preferredLanguage' | 'theme' | 'guideDismissed'>>) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -203,17 +203,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const enterDemoMode = (role: UserRole = 'lecturer') => {
-    const fresh = createIsolatedDemoStore();
-    setDemoStore(fresh);
-    setIsDemoMode(true);
-    setProfile(getDemoUserForRole(fresh, role));
-    setAccessState('authorized');
     setAuthError(null);
+    void import('../lib/demoData')
+      .then(({ createIsolatedDemoStore, getDemoUserForRole }) => {
+        const fresh = createIsolatedDemoStore();
+        setDemoStore(fresh);
+        setIsDemoMode(true);
+        setProfile(getDemoUserForRole(fresh, role));
+        setAccessState('authorized');
+      })
+      .catch((err) => {
+        setAuthError(err instanceof Error ? err.message : 'Unable to start demo mode.');
+      });
   };
 
   const switchDemoRole = (role: UserRole) => {
     if (!isDemoMode || !demoStore) return;
-    setProfile(getDemoUserForRole(demoStore, role));
+    const currentStore = demoStore;
+    void import('../lib/demoData')
+      .then(({ getDemoUserForRole }) => {
+        setProfile(getDemoUserForRole(currentStore, role));
+      })
+      .catch((err) => {
+        setAuthError(err instanceof Error ? err.message : 'Unable to switch demo role.');
+      });
   };
 
   const exitDemoMode = () => {
@@ -229,7 +242,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const updateOwnPreferences = async (
-    prefs: Partial<Pick<UserProfile, 'preferredLanguage' | 'theme' | 'guideDismissed' | 'name'>>
+    prefs: Partial<Pick<UserProfile, 'preferredLanguage' | 'theme' | 'guideDismissed'>>
   ) => {
     if (!profile) return;
     if (isDemoMode) {

@@ -127,10 +127,10 @@ export const BentoCard: React.FC<{
 }> = ({ children, variant = 'default', interactive = false, className = '' }) => {
   const variantStyles: Record<BentoVariant, string> = {
     default: 'bg-surface border border-line rounded-[16px] rc-shadow-card',
-    hero: 'bg-surface border border-violet/30 rounded-[20px] rc-shadow-card',
-    live: 'bg-lime/20 dark:bg-lime/12 border-2 border-lime-border rounded-[20px] rc-shadow-card',
+    hero: 'bg-surface border border-line-strong rounded-[20px] rc-shadow-card',
+    live: 'bg-lime text-lime-ink border border-lime-border rounded-[20px] rc-shadow-card',
     dark: 'bg-bar-bg text-bar-ink border border-white/15 rounded-[20px] rc-shadow-float',
-    glass: 'rc-glass border rounded-[20px] rc-shadow-float',
+    glass: 'bg-surface border border-line-strong rounded-[20px] rc-shadow-float',
   };
   const hoverStyle = interactive
     ? 'transition-all duration-150 hover:-translate-y-0.5 hover:border-violet/45'

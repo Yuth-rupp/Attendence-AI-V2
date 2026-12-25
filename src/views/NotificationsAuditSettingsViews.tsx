@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { markNotificationRead, saveSystemSettings } from '../lib/firestoreService';
+import { markNotificationRead, saveSystemSettings, updateUserAccount } from '../lib/firestoreService';
 import type { NavTab } from '../types/models';
 import {
   BentoCard,
@@ -14,13 +14,14 @@ import {
   Input,
   LoadingSkeleton,
   PaginationBar,
+  PartialDataBanner,
   Textarea,
   useToast,
 } from '../components/ui/DesignSystem';
 
 export const NotificationsView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNavigate }) => {
   const { isDemoMode } = useAuth();
-  const { data, loading, error, refresh, patchLiveData } = useData();
+  const { data, loading, error, partialFlags, loadingMore, loadMore, refresh, patchLiveData } = useData();
   const { t } = useLanguage();
   const [markingAll, setMarkingAll] = useState(false);
 
@@ -57,6 +58,13 @@ export const NotificationsView: React.FC<{ onNavigate: (tab: NavTab) => void }> 
   return (
     <div className="space-y-4">
       {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
+      <PartialDataBanner
+        count={data.notifications.length}
+        label={t.nav.notifications}
+        hasMore={partialFlags.notifications}
+        loading={loadingMore.notifications}
+        onLoadMore={() => void loadMore('notifications')}
+      />
 
       {unreadList.length > 0 && (
         <div className="flex items-center justify-between gap-3">
@@ -122,7 +130,7 @@ const AUDIT_PAGE_SIZE = 15;
 
 export const AuditLogView: React.FC = () => {
   const { profile } = useAuth();
-  const { data, loading, error, refresh } = useData();
+  const { data, loading, error, partialFlags, loadingMore, loadMore, refresh } = useData();
   const { t } = useLanguage();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -169,6 +177,13 @@ export const AuditLogView: React.FC = () => {
       </BentoCard>
 
       {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
+      <PartialDataBanner
+        count={data.auditLogs.length}
+        label={t.nav.audit}
+        hasMore={partialFlags.auditLogs}
+        loading={loadingMore.auditLogs}
+        onLoadMore={() => void loadMore('auditLogs')}
+      />
       {loading ? (
         <LoadingSkeleton rows={5} />
       ) : paged.length === 0 ? (
@@ -238,16 +253,21 @@ export const SettingsView: React.FC = () => {
 
   if (!profile) return null;
 
+  const isAdmin = profile.role === 'admin';
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrMsg(null);
-    if (displayName.trim().length < 2) {
+    if (isAdmin && displayName.trim().length < 2) {
       setErrMsg(t.settings.displayNameMinError);
       return;
     }
     setBusy(true);
     try {
-      await updateOwnPreferences({ name: displayName.trim(), preferredLanguage: lang, theme });
+      await updateOwnPreferences({ preferredLanguage: lang, theme });
+      if (isAdmin && displayName.trim() !== profile.name && !isDemoMode) {
+        await updateUserAccount(profile, profile, { name: displayName.trim() });
+      }
       pushToast({ message: t.settings.profileSaved, tone: 'success' });
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : t.common.somethingWentWrong);
@@ -293,9 +313,13 @@ export const SettingsView: React.FC = () => {
           <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-4">
             <Input
               label={t.settings.displayNameLabel}
-              value={displayName}
+              value={isAdmin ? displayName : profile.name}
+              disabled={!isAdmin}
               onChange={(e) => setDisplayName(e.target.value)}
             />
+            {!isAdmin && (
+              <p className="text-[13px] text-ink-muted -mt-2">{t.settings.nameManagedByAdmin}</p>
+            )}
             <Input label={t.settings.verifiedEmailLabel} value={profile.email} disabled />
             <Input label={t.settings.assignedRoleLabel} value={t.roles[profile.role]} disabled />
             <Button type="submit" disabled={busy}>

@@ -35,8 +35,8 @@ import {
 const PAGE_SIZE = 10;
 
 type CheckInOutcome =
-  | { kind: 'success'; className: string }
-  | { kind: 'late'; className: string }
+  | { kind: 'success'; className: string; timeLabel: string }
+  | { kind: 'late'; className: string; timeLabel: string }
   | { kind: 'expired'; detail?: string }
   | { kind: 'camera_blocked' }
   | { kind: 'already' }
@@ -55,6 +55,7 @@ export const StudentCheckInView: React.FC = () => {
   const [torchOn, setTorchOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<CheckInOutcome | null>(null);
+  const [showConfirmOverlay, setShowConfirmOverlay] = useState(false);
   const [page, setPage] = useState(1);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -142,9 +143,10 @@ export const StudentCheckInView: React.FC = () => {
           triggerHaptic(20);
           setOutcome(
             status === 'late'
-              ? { kind: 'late', className: session.className }
-              : { kind: 'success', className: session.className }
+              ? { kind: 'late', className: session.className, timeLabel: serverTime.hm }
+              : { kind: 'success', className: session.className, timeLabel: serverTime.hm }
           );
+          setShowConfirmOverlay(true);
           setTokenInput('');
           stopCamera();
           return;
@@ -155,9 +157,10 @@ export const StudentCheckInView: React.FC = () => {
         triggerHaptic(20);
         setOutcome(
           result.status === 'late'
-            ? { kind: 'late', className: result.session.className }
-            : { kind: 'success', className: result.session.className }
+            ? { kind: 'late', className: result.session.className, timeLabel: serverTime.hm }
+            : { kind: 'success', className: result.session.className, timeLabel: serverTime.hm }
         );
+        setShowConfirmOverlay(true);
         setTokenInput('');
         stopCamera();
       } catch (err) {
@@ -178,7 +181,7 @@ export const StudentCheckInView: React.FC = () => {
         scanLockRef.current = false;
       }
     },
-    [data.records, data.sessions, isDemoMode, mutateDemo, profile, refresh, serverTime.iso, stopCamera]
+    [data.records, data.sessions, isDemoMode, mutateDemo, profile, refresh, serverTime.hm, serverTime.iso, stopCamera]
   );
 
   useEffect(() => {
@@ -429,8 +432,68 @@ export const StudentCheckInView: React.FC = () => {
     );
   };
 
+  const isConfirmedOverlay =
+    showConfirmOverlay && outcome && (outcome.kind === 'success' || outcome.kind === 'late');
+
   return (
     <div className="space-y-6">
+      {isConfirmedOverlay && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={outcome.kind === 'late' ? t.checkin.stateLateTitle : t.checkin.stateSuccessTitle}
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-center p-6 text-center rc-animate-confirm ${
+            outcome.kind === 'late'
+              ? 'bg-late-soft text-late-ink'
+              : 'bg-lime text-lime-ink'
+          }`}
+        >
+          <div className="max-w-sm w-full space-y-6">
+            <div
+              className={`w-20 h-20 mx-auto rounded-full flex items-center justify-center ${
+                outcome.kind === 'late' ? 'bg-late/15' : 'bg-lime-ink/10'
+              }`}
+            >
+              {outcome.kind === 'late' ? (
+                <Clock className="w-11 h-11 text-late" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="w-11 h-11 text-lime-ink" aria-hidden="true" />
+              )}
+            </div>
+            <div className="space-y-2">
+              <h2 className="font-display text-[32px] font-extrabold leading-tight">
+                {outcome.kind === 'late' ? t.status.late : t.status.present}
+              </h2>
+              <p className="text-[18px] font-bold">{outcome.className}</p>
+            </div>
+            <dl
+              className={`py-4 border-y space-y-2 text-[15px] ${
+                outcome.kind === 'late' ? 'border-late/30' : 'border-lime-ink/20'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <dt className="opacity-80">{t.checkin.confirmOverlayTimeLabel}</dt>
+                <dd className="font-bold tabular-nums">{outcome.timeLabel}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="opacity-80">{t.checkin.confirmOverlayStatusLabel}</dt>
+                <dd className="font-bold">
+                  {outcome.kind === 'late' ? t.status.late : t.status.present}
+                </dd>
+              </div>
+            </dl>
+            <Button
+              variant="primary"
+              size="lg"
+              onClick={() => setShowConfirmOverlay(false)}
+              className="w-full min-h-[52px]"
+            >
+              {t.checkin.confirmOverlayDone}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="grid lg:grid-cols-12 gap-5 items-start">
         <BentoCard variant="hero" className="lg:col-span-7 p-5 sm:p-6 space-y-5">
           <div className="flex items-start gap-3">
@@ -466,7 +529,7 @@ export const StudentCheckInView: React.FC = () => {
                   </div>
 
                   <div className="absolute bottom-3 inset-x-3 flex justify-center">
-                    <span className="px-3 py-1 rounded-full rc-glass-bar text-bar-ink text-[12px] font-semibold">
+                    <span className="px-3 py-1 rounded-full bg-bar-bg text-bar-ink text-[12px] font-semibold">
                       {t.checkin.alignQrHint}
                     </span>
                   </div>
@@ -565,32 +628,32 @@ export const StudentCheckInView: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3 text-[15px]">
-            <div className="p-3.5 rounded-[14px] border border-present/25 bg-present-soft/60">
-              <span className="block text-[13px] font-semibold text-present-ink">{t.status.present}</span>
-              <span className="font-display text-[24px] font-extrabold text-present-ink tabular-nums">
+          <dl className="divide-y divide-line text-[15px]">
+            <div className="py-2 flex items-center justify-between gap-2">
+              <dt className="font-semibold text-ink-muted">{t.status.present}</dt>
+              <dd className="font-display text-[22px] font-extrabold text-present-ink tabular-nums">
                 {stats.present}
-              </span>
+              </dd>
             </div>
-            <div className="p-3.5 rounded-[14px] border border-late/25 bg-late-soft/60">
-              <span className="block text-[13px] font-semibold text-late-ink">{t.status.late}</span>
-              <span className="font-display text-[24px] font-extrabold text-late-ink tabular-nums">
+            <div className="py-2 flex items-center justify-between gap-2">
+              <dt className="font-semibold text-ink-muted">{t.status.late}</dt>
+              <dd className="font-display text-[22px] font-extrabold text-late-ink tabular-nums">
                 {stats.late}
-              </span>
+              </dd>
             </div>
-            <div className="p-3.5 rounded-[14px] border border-absent/25 bg-absent-soft/60">
-              <span className="block text-[13px] font-semibold text-absent-ink">{t.status.absent}</span>
-              <span className="font-display text-[24px] font-extrabold text-absent-ink tabular-nums">
+            <div className="py-2 flex items-center justify-between gap-2">
+              <dt className="font-semibold text-ink-muted">{t.status.absent}</dt>
+              <dd className="font-display text-[22px] font-extrabold text-absent-ink tabular-nums">
                 {stats.absent}
-              </span>
+              </dd>
             </div>
-            <div className="p-3.5 rounded-[14px] border border-leave/25 bg-leave-soft/60">
-              <span className="block text-[13px] font-semibold text-leave-ink">{t.status.leave}</span>
-              <span className="font-display text-[24px] font-extrabold text-leave-ink tabular-nums">
+            <div className="py-2 flex items-center justify-between gap-2">
+              <dt className="font-semibold text-ink-muted">{t.status.leave}</dt>
+              <dd className="font-display text-[22px] font-extrabold text-leave-ink tabular-nums">
                 {stats.leave}
-              </span>
+              </dd>
             </div>
-          </div>
+          </dl>
         </BentoCard>
       </div>
 

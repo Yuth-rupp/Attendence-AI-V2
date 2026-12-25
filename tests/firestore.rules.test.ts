@@ -6,6 +6,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
+  addDoc,
   collection,
   doc,
   getDoc,
@@ -116,12 +117,15 @@ describe('Firestore Security Rules — Real Emulator Tests for QR Check-In', () 
       const db = ctx.firestore();
       const users = [
         { uid: 'adm-1', email: 'admin@college.edu.kh', name: 'Admin User', role: 'admin', active: true, departmentId: 'dept-cs' },
+        { uid: 'hod-1', email: 'hod1@college.edu.kh', name: 'Dr. HoD CS', role: 'hod', active: true, departmentId: 'dept-cs' },
         { uid: 'lec-1', email: 'lecturer1@college.edu.kh', name: 'Dr. Dara', role: 'lecturer', active: true, departmentId: 'dept-cs' },
         { uid: 'lec-sub', email: 'sub@college.edu.kh', name: 'Dr. Chan', role: 'lecturer', active: true, departmentId: 'dept-cs' },
         { uid: 'lec-other', email: 'other@college.edu.kh', name: 'Dr. Other', role: 'lecturer', active: true, departmentId: 'dept-cs' },
+        { uid: 'lec-ee', email: 'lecee@college.edu.kh', name: 'Dr. EE', role: 'lecturer', active: true, departmentId: 'dept-ee' },
         { uid: 'mon-1', email: 'monitor1@college.edu.kh', name: 'Monitor One', role: 'class_monitor', active: true, departmentId: 'dept-cs' },
         { uid: 'stu-1', email: 'student1@college.edu.kh', name: 'Sokha Meas', role: 'student', active: true, departmentId: 'dept-cs', studentCode: 'STU-001' },
         { uid: 'stu-2', email: 'student2@college.edu.kh', name: 'Dina Ros', role: 'student', active: true, departmentId: 'dept-cs', studentCode: 'STU-002' },
+        { uid: 'stu-ee', email: 'studentee@college.edu.kh', name: 'EE Student', role: 'student', active: true, departmentId: 'dept-ee', studentCode: 'STU-EE1' },
         { uid: 'stu-unenrolled', email: 'unenrolled@college.edu.kh', name: 'No Class', role: 'student', active: true, departmentId: 'dept-cs', studentCode: 'STU-003' },
         { uid: 'stu-deactivated', email: 'deactivated@college.edu.kh', name: 'Inactive Student', role: 'student', active: false, departmentId: 'dept-cs', studentCode: 'STU-004' },
         { uid: 'stu-nocode', email: 'nocode@college.edu.kh', name: 'No Code Student', role: 'student', active: true, departmentId: 'dept-cs' },
@@ -195,6 +199,28 @@ describe('Firestore Security Rules — Real Emulator Tests for QR Check-In', () 
         code: VALID_CODE,
         expiresAt: futureExp,
         updatedAt: Timestamp.now(),
+      });
+
+      await setDoc(doc(db, 'leaveRequests', 'lr-stu1'), {
+        studentUid: 'stu-1',
+        studentEmail: 'student1@college.edu.kh',
+        studentName: 'Sokha Meas',
+        studentCode: 'STU-001',
+        classId: CLASS_ID,
+        className: 'CS301 Section A',
+        departmentId: 'dept-cs',
+        lecturerUid: 'lec-1',
+        type: 'leave',
+        fromDate: '2026-12-24',
+        toDate: '2026-12-24',
+        reason: 'Medical appointment',
+        status: 'pending',
+        createdAt: '2026-12-24T07:00:00+07:00',
+        updatedAt: '2026-12-24T07:00:00+07:00',
+      });
+
+      await setDoc(doc(db, 'system', 'bootstrap'), {
+        adminEmail: 'bootstrap@college.edu.kh',
       });
     });
   });
@@ -553,6 +579,357 @@ describe('Firestore Security Rules — Real Emulator Tests for QR Check-In', () 
           doc(stuDb, 'attendanceRecords', `${SESSION_EXPIRED_QR}__student1@college.edu.kh`),
           makeRecordPayload({ sessionId: SESSION_EXPIRED_QR })
         )
+      );
+    });
+  });
+
+  describe('Phase 1 Security Hardening', () => {
+    it('1. notifications create: allows scoped student/staff alerts and denies cross-scope spam', async () => {
+      const stuDb = ctxFor('stu-1', 'student1@college.edu.kh');
+      const lecDb = ctxFor('lec-1', 'lecturer1@college.edu.kh');
+      const hodDb = ctxFor('hod-1', 'hod1@college.edu.kh');
+
+      // Allowed: student notifies lecturer of own leave request
+      await assertSucceeds(
+        addDoc(collection(stuDb, 'notifications'), {
+          recipientUid: 'lec-1',
+          title: 'New Leave Request',
+          body: 'Sokha requested leave on 2026-12-24.',
+          kind: 'leave_status',
+          leaveRequestId: 'lr-stu1',
+          read: false,
+          createdAt: '2026-12-24T08:00:00+07:00',
+        })
+      );
+
+      // Allowed: lecturer notifies enrolled student in own class
+      await assertSucceeds(
+        addDoc(collection(lecDb, 'notifications'), {
+          recipientUid: 'stu-1',
+          title: 'Low Attendance Alert',
+          body: 'Attendance is below 80%.',
+          kind: 'low_attendance',
+          classId: CLASS_ID,
+          sessionId: SESSION_OPEN_ONTIME,
+          read: false,
+          createdAt: '2026-12-24T08:00:00+07:00',
+        })
+      );
+
+      // Allowed: HoD notifies user in same department
+      await assertSucceeds(
+        addDoc(collection(hodDb, 'notifications'), {
+          recipientUid: 'stu-1',
+          title: 'Department Notice',
+          body: 'Leave request reviewed.',
+          kind: 'leave_status',
+          read: false,
+          createdAt: '2026-12-24T08:00:00+07:00',
+        })
+      );
+
+      // Denied: student without leaveRequestId
+      await assertCleanDeny(
+        addDoc(collection(stuDb, 'notifications'), {
+          recipientUid: 'lec-1',
+          title: 'Spam',
+          body: 'Unauthorized alert',
+          kind: 'leave_status',
+          read: false,
+          createdAt: '2026-12-24T08:00:00+07:00',
+        })
+      );
+
+      // Denied: student notifying wrong lecturer for own leave request
+      await assertCleanDeny(
+        addDoc(collection(stuDb, 'notifications'), {
+          recipientUid: 'lec-other',
+          title: 'Wrong Lecturer',
+          body: 'Unauthorized recipient',
+          kind: 'leave_status',
+          leaveRequestId: 'lr-stu1',
+          read: false,
+          createdAt: '2026-12-24T08:00:00+07:00',
+        })
+      );
+
+      // Denied: HoD notifying user in another department
+      await assertCleanDeny(
+        addDoc(collection(hodDb, 'notifications'), {
+          recipientUid: 'stu-ee',
+          title: 'Cross Dept',
+          body: 'Should be blocked',
+          kind: 'system',
+          read: false,
+          createdAt: '2026-12-24T08:00:00+07:00',
+        })
+      );
+
+      // Denied: lecturer notifying user outside class & department
+      await assertCleanDeny(
+        addDoc(collection(lecDb, 'notifications'), {
+          recipientUid: 'stu-ee',
+          title: 'Unrelated Student',
+          body: 'Should be blocked',
+          kind: 'system',
+          read: false,
+          createdAt: '2026-12-24T08:00:00+07:00',
+        })
+      );
+    });
+
+    it('2. leaveRequests create: verifies lecturerUid, departmentId, and studentName match class/profile', async () => {
+      const stuDb = ctxFor('stu-1', 'student1@college.edu.kh');
+      const baseLeave = {
+        studentUid: 'stu-1',
+        studentEmail: 'student1@college.edu.kh',
+        studentName: 'Sokha Meas',
+        studentCode: 'STU-001',
+        classId: CLASS_ID,
+        className: 'CS301 Section A',
+        departmentId: 'dept-cs',
+        lecturerUid: 'lec-1',
+        type: 'leave',
+        fromDate: '2026-12-25',
+        toDate: '2026-12-26',
+        reason: 'Family event',
+        status: 'pending',
+        createdAt: '2026-12-24T08:00:00+07:00',
+        updatedAt: '2026-12-24T08:00:00+07:00',
+      };
+
+      await assertSucceeds(addDoc(collection(stuDb, 'leaveRequests'), baseLeave));
+      await assertCleanDeny(addDoc(collection(stuDb, 'leaveRequests'), { ...baseLeave, lecturerUid: 'lec-other' }));
+      await assertCleanDeny(addDoc(collection(stuDb, 'leaveRequests'), { ...baseLeave, departmentId: 'dept-ee' }));
+      await assertCleanDeny(addDoc(collection(stuDb, 'leaveRequests'), { ...baseLeave, studentName: 'Fake Name' }));
+    });
+
+    it('3. leaveRequests update: allows only review fields to change', async () => {
+      const lecDb = ctxFor('lec-1', 'lecturer1@college.edu.kh');
+
+      await assertCleanDeny(
+        updateDoc(doc(lecDb, 'leaveRequests', 'lr-stu1'), {
+          status: 'approved',
+          reviewerUid: 'lec-1',
+          reviewerName: 'Dr. Dara',
+          reviewerRole: 'lecturer',
+          reviewerComment: 'Approved',
+          reviewedAt: '2026-12-24T09:00:00+07:00',
+          updatedAt: '2026-12-24T09:00:00+07:00',
+          reason: 'Tampered reason',
+        })
+      );
+
+      await assertSucceeds(
+        updateDoc(doc(lecDb, 'leaveRequests', 'lr-stu1'), {
+          status: 'approved',
+          reviewerUid: 'lec-1',
+          reviewerName: 'Dr. Dara',
+          reviewerRole: 'lecturer',
+          reviewerComment: 'Approved',
+          reviewedAt: '2026-12-24T09:00:00+07:00',
+          updatedAt: '2026-12-24T09:00:00+07:00',
+        })
+      );
+    });
+
+    it('4. users self-update: allows UI preferences only and denies changing name or extra fields', async () => {
+      const stuDb = ctxFor('stu-1', 'student1@college.edu.kh');
+
+      await assertSucceeds(
+        updateDoc(doc(stuDb, 'users', 'stu-1'), {
+          preferredLanguage: 'km',
+          theme: 'dark',
+          guideDismissed: true,
+          updatedAt: '2026-12-24T09:00:00+07:00',
+        })
+      );
+
+      await assertCleanDeny(
+        updateDoc(doc(stuDb, 'users', 'stu-1'), {
+          name: 'Spoofed Student Name',
+          updatedAt: '2026-12-24T09:00:00+07:00',
+        })
+      );
+
+      await assertCleanDeny(
+        updateDoc(doc(stuDb, 'users', 'stu-1'), {
+          nickname: 'arbitrary',
+        })
+      );
+    });
+
+    it('5. attendanceRecords staff create/update: verifies active enrolment and immutable identity fields', async () => {
+      const lecDb = ctxFor('lec-1', 'lecturer1@college.edu.kh');
+      const enrolledRecId = `${SESSION_OPEN_ONTIME}__student1@college.edu.kh`;
+      const unenrolledRecId = `${SESSION_OPEN_ONTIME}__unenrolled@college.edu.kh`;
+
+      const validStaffRecord = {
+        sessionId: SESSION_OPEN_ONTIME,
+        classId: CLASS_ID,
+        departmentId: 'dept-cs',
+        lecturerUid: 'lec-1',
+        substituteUid: 'lec-sub',
+        monitorUid: 'mon-1',
+        studentUid: 'stu-1',
+        studentEmail: 'student1@college.edu.kh',
+        studentName: 'Sokha Meas',
+        studentCode: 'STU-001',
+        status: 'present',
+        method: 'manual',
+        markedByUid: 'lec-1',
+        version: 1,
+        updatedAt: '2026-12-24T08:05:00+07:00',
+      };
+
+      // Denied: unenrolled student
+      await assertCleanDeny(
+        setDoc(doc(lecDb, 'attendanceRecords', unenrolledRecId), {
+          ...validStaffRecord,
+          studentUid: 'stu-unenrolled',
+          studentEmail: 'unenrolled@college.edu.kh',
+        })
+      );
+
+      // Denied: mismatched departmentId
+      await assertCleanDeny(
+        setDoc(doc(lecDb, 'attendanceRecords', enrolledRecId), {
+          ...validStaffRecord,
+          departmentId: 'dept-ee',
+        })
+      );
+
+      // Allowed: valid enrolled student matching session and enrolment
+      await assertSucceeds(setDoc(doc(lecDb, 'attendanceRecords', enrolledRecId), validStaffRecord));
+
+      // Denied: mutating immutable field (departmentId / studentUid) on update
+      await assertCleanDeny(
+        updateDoc(doc(lecDb, 'attendanceRecords', enrolledRecId), {
+          departmentId: 'dept-ee',
+          version: 2,
+        })
+      );
+      await assertCleanDeny(
+        updateDoc(doc(lecDb, 'attendanceRecords', enrolledRecId), {
+          studentUid: 'stu-2',
+          version: 2,
+        })
+      );
+    });
+
+    it('6. auditLogs create: restricts actions by role and requires serverTimestamp()', async () => {
+      const stuDb = ctxFor('stu-1', 'student1@college.edu.kh');
+      const lecDb = ctxFor('lec-1', 'lecturer1@college.edu.kh');
+
+      await assertSucceeds(
+        addDoc(collection(stuDb, 'auditLogs'), {
+          actorUid: 'stu-1',
+          actorEmail: 'student1@college.edu.kh',
+          actorRole: 'student',
+          action: 'SUBMIT_LEAVE_REQUEST',
+          targetCollection: 'leaveRequests',
+          targetId: 'lr-stu1',
+          createdAt: serverTimestamp(),
+        })
+      );
+
+      await assertSucceeds(
+        addDoc(collection(lecDb, 'auditLogs'), {
+          actorUid: 'lec-1',
+          actorEmail: 'lecturer1@college.edu.kh',
+          actorRole: 'lecturer',
+          action: 'SUBMIT_SESSION',
+          targetCollection: 'sessions',
+          targetId: SESSION_OPEN_ONTIME,
+          createdAt: serverTimestamp(),
+        })
+      );
+
+      // Denied: student attempting admin action
+      await assertCleanDeny(
+        addDoc(collection(stuDb, 'auditLogs'), {
+          actorUid: 'stu-1',
+          actorEmail: 'student1@college.edu.kh',
+          actorRole: 'student',
+          action: 'UPDATE_SETTINGS',
+          targetCollection: 'settings',
+          targetId: 'system',
+          createdAt: serverTimestamp(),
+        })
+      );
+
+      // Denied: client-supplied timestamp instead of serverTimestamp()
+      await assertCleanDeny(
+        addDoc(collection(lecDb, 'auditLogs'), {
+          actorUid: 'lec-1',
+          actorEmail: 'lecturer1@college.edu.kh',
+          actorRole: 'lecturer',
+          action: 'SUBMIT_SESSION',
+          targetCollection: 'sessions',
+          targetId: SESSION_OPEN_ONTIME,
+          createdAt: '2026-12-24T08:00:00+07:00',
+        })
+      );
+    });
+
+    it('7. sessions update: requires version to increment by exactly 1', async () => {
+      const lecDb = ctxFor('lec-1', 'lecturer1@college.edu.kh');
+
+      // Denied: same version
+      await assertCleanDeny(
+        updateDoc(doc(lecDb, 'sessions', SESSION_OPEN_ONTIME), {
+          lateThresholdMinutes: 20,
+          version: 1,
+        })
+      );
+
+      // Denied: skipped version (+2)
+      await assertCleanDeny(
+        updateDoc(doc(lecDb, 'sessions', SESSION_OPEN_ONTIME), {
+          lateThresholdMinutes: 20,
+          version: 3,
+        })
+      );
+
+      // Allowed: exact +1 increment
+      await assertSucceeds(
+        updateDoc(doc(lecDb, 'sessions', SESSION_OPEN_ONTIME), {
+          lateThresholdMinutes: 20,
+          version: 2,
+        })
+      );
+    });
+
+    it('8. bootstrap admin: uses locked /system/bootstrap doc with no client access', async () => {
+      const bootDb = ctxFor('boot-uid', 'bootstrap@college.edu.kh');
+      const otherDb = ctxFor('random-uid', 'random@college.edu.kh');
+
+      // Nobody can read or write /system/bootstrap directly
+      await assertCleanDeny(getDoc(doc(bootDb, 'system', 'bootstrap')));
+      await assertCleanDeny(setDoc(doc(otherDb, 'system', 'bootstrap'), { adminEmail: 'random@college.edu.kh' }));
+
+      // Allowed: matching verified email can bootstrap its own admin profile
+      await assertSucceeds(
+        setDoc(doc(bootDb, 'users', 'boot-uid'), {
+          uid: 'boot-uid',
+          email: 'bootstrap@college.edu.kh',
+          name: 'Initial Admin',
+          role: 'admin',
+          active: true,
+          departmentId: '',
+        })
+      );
+
+      // Denied: non-matching email cannot claim admin role
+      await assertCleanDeny(
+        setDoc(doc(otherDb, 'users', 'random-uid'), {
+          uid: 'random-uid',
+          email: 'random@college.edu.kh',
+          name: 'Attacker',
+          role: 'admin',
+          active: true,
+          departmentId: '',
+        })
       );
     });
   });

@@ -12,6 +12,7 @@ import {
   Input,
   LoadingSkeleton,
   PaginationBar,
+  PartialDataBanner,
   RingGauge,
   Select,
   StatusBadge,
@@ -23,7 +24,18 @@ const PAGE_SIZE = 15;
 
 export const ReportsView: React.FC = () => {
   const { profile, isDemoMode } = useAuth();
-  const { data, loading, error, refresh, serverTime } = useData();
+  const {
+    data,
+    loading,
+    error,
+    partialFlags,
+    loadingMore,
+    loadMore,
+    selectedSemesterId,
+    setSelectedSemesterId,
+    refresh,
+    serverTime,
+  } = useData();
   const { t } = useLanguage();
   const { pushToast } = useToast();
 
@@ -35,9 +47,15 @@ export const ReportsView: React.FC = () => {
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
-  const hasFilters = classId !== 'all' || studentQuery.trim() !== '' || fromDate !== '' || toDate !== '';
+  const hasFilters =
+    selectedSemesterId !== 'all' ||
+    classId !== 'all' ||
+    studentQuery.trim() !== '' ||
+    fromDate !== '' ||
+    toDate !== '';
 
   const resetFilters = () => {
+    setSelectedSemesterId('all');
     setClassId('all');
     setStudentQuery('');
     setFromDate('');
@@ -45,9 +63,21 @@ export const ReportsView: React.FC = () => {
     setPage(1);
   };
 
+  const classSemesterMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of data.classes) {
+      map.set(c.id, c.semesterId);
+    }
+    return map;
+  }, [data.classes]);
+
   const filtered = useMemo(() => {
     const q = studentQuery.trim().toLowerCase();
     return data.records.filter((r) => {
+      if (selectedSemesterId !== 'all') {
+        const semId = classSemesterMap.get(r.classId);
+        if (semId && semId !== selectedSemesterId) return false;
+      }
       if (classId !== 'all' && r.classId !== classId) return false;
       if (fromDate && r.date < fromDate) return false;
       if (toDate && r.date > toDate) return false;
@@ -61,7 +91,7 @@ export const ReportsView: React.FC = () => {
       }
       return true;
     });
-  }, [classId, data.records, fromDate, studentQuery, toDate]);
+  }, [classId, classSemesterMap, data.records, fromDate, selectedSemesterId, studentQuery, toDate]);
 
   // Exclude approved leave from attendance rate denominator so excused leave is never penalized
   const summary = useMemo(() => {
@@ -156,7 +186,23 @@ export const ReportsView: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <Select
+            label={t.reliability.semesterFilter}
+            value={selectedSemesterId}
+            onChange={(e) => {
+              setSelectedSemesterId(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="all">{t.reliability.allSemesters}</option>
+            {data.semesters.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
+
           <Select
             label={t.attendance.classLabel}
             value={classId}
@@ -284,6 +330,20 @@ export const ReportsView: React.FC = () => {
 
       {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
       {exportError && <ErrorBanner message={exportError} />}
+      <PartialDataBanner
+        count={data.records.length}
+        label={t.extras.recordsLabel}
+        hasMore={partialFlags.records}
+        loading={Boolean(loadingMore.records)}
+        onLoadMore={() => void loadMore('records')}
+      />
+      <PartialDataBanner
+        count={data.sessions.length}
+        label={t.nav.attendance}
+        hasMore={partialFlags.sessions}
+        loading={Boolean(loadingMore.sessions)}
+        onLoadMore={() => void loadMore('sessions')}
+      />
 
       {loading ? (
         <LoadingSkeleton rows={5} />
